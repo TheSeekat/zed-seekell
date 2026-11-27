@@ -6,7 +6,7 @@ use gpui::actions;
 use gpui::{Context, Window};
 use language::SelectionGoal;
 use settings::Settings;
-use vim_mode_setting::HelixModeSetting;
+use vim_mode_setting::{HelixModeSetting, SeekellModeSetting};
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum IndentDirection {
@@ -39,7 +39,7 @@ pub(crate) fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
                 for _ in 0..count {
                     editor.indent(&Default::default(), window, cx);
                 }
-                if !HelixModeSetting::get_global(cx).0 {
+                if !HelixModeSetting::get_global(cx).0 && !SeekellModeSetting::get_global(cx).0 {
                     vim.restore_selection_cursors(editor, window, cx, original_positions);
                 }
             });
@@ -60,7 +60,7 @@ pub(crate) fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
                 for _ in 0..count {
                     editor.outdent(&Default::default(), window, cx);
                 }
-                if !HelixModeSetting::get_global(cx).0 {
+                if !HelixModeSetting::get_global(cx).0 && !SeekellModeSetting::get_global(cx).0 {
                     vim.restore_selection_cursors(editor, window, cx, original_positions);
                 }
             });
@@ -201,6 +201,20 @@ mod test {
 
         cx.simulate_keystrokes("<");
         cx.assert_state("«Hello\nWorldˇ»\n", Mode::HelixNormal);
+    }
+
+    #[gpui::test]
+    async fn test_indent_seekell(cx: &mut gpui::TestAppContext) {
+        let mut cx = VimTestContext::new(cx, true).await;
+        cx.enable_seekell();
+
+        cx.set_state("«Hello\nWorldˇ»\n", Mode::SeekellNormal);
+
+        cx.simulate_keystrokes(">");
+        cx.assert_state("    «Hello\n    Worldˇ»\n", Mode::SeekellNormal);
+
+        cx.simulate_keystrokes("<");
+        cx.assert_state("«Hello\nWorldˇ»\n", Mode::SeekellNormal);
     }
 
     #[gpui::test]

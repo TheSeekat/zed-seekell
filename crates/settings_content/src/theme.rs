@@ -1165,6 +1165,21 @@ pub struct ThemeColorsContent {
     /// Foreground color for Vim Helix Select mode indicator.
     #[serde(rename = "vim.helix_select.foreground")]
     pub vim_helix_select_foreground: Option<ThemeColor>,
+    /// Foreground color for Seekell jump labels.
+    #[serde(rename = "vim.seekell_jump_label.foreground")]
+    pub vim_seekell_jump_label_foreground: Option<ThemeColor>,
+    /// Background color for Seekell Normal mode indicator.
+    #[serde(rename = "vim.seekell_normal.background")]
+    pub vim_seekell_normal_background: Option<ThemeColor>,
+    /// Background color for Seekell Select mode indicator.
+    #[serde(rename = "vim.seekell_select.background")]
+    pub vim_seekell_select_background: Option<ThemeColor>,
+    /// Foreground color for Seekell Normal mode indicator.
+    #[serde(rename = "vim.seekell_normal.foreground")]
+    pub vim_seekell_normal_foreground: Option<ThemeColor>,
+    /// Foreground color for Seekell Select mode indicator.
+    #[serde(rename = "vim.seekell_select.foreground")]
+    pub vim_seekell_select_foreground: Option<ThemeColor>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom, PartialEq)]

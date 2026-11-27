@@ -199,6 +199,16 @@ pub struct ThemeColors {
     pub vim_helix_normal_foreground: Hsla,
     /// Foreground color for Vim Helix Select mode indicator.
     pub vim_helix_select_foreground: Hsla,
+    /// Foreground color for Seekell jump labels.
+    pub vim_seekell_jump_label_foreground: Hsla,
+    /// Background color for Seekell Normal mode indicator.
+    pub vim_seekell_normal_background: Hsla,
+    /// Background color for Seekell Select mode indicator.
+    pub vim_seekell_select_background: Hsla,
+    /// Foreground color for Seekell Normal mode indicator.
+    pub vim_seekell_normal_foreground: Hsla,
+    /// Foreground color for Seekell Select mode indicator.
+    pub vim_seekell_select_foreground: Hsla,
 
     // ===
     // Editor

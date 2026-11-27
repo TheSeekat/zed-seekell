@@ -107,6 +107,7 @@
 - [Keybindings](./key-bindings.md)
   - [Vim Mode](./vim.md)
   - [Helix Mode](./helix.md)
+  - [Seekell Mode](./seekell.md)
 
 # Language Support
 

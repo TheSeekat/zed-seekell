@@ -877,6 +877,27 @@ pub fn theme_colors_refinement(
             .vim_helix_select_foreground
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
+        vim_seekell_jump_label_foreground: this
+            .vim_seekell_jump_label_foreground
+            .as_ref()
+            .and_then(|color| try_parse_color(color).ok())
+            .or(status_colors.error),
+        vim_seekell_normal_background: this
+            .vim_seekell_normal_background
+            .as_ref()
+            .and_then(|color| try_parse_color(color).ok()),
+        vim_seekell_select_background: this
+            .vim_seekell_select_background
+            .as_ref()
+            .and_then(|color| try_parse_color(color).ok()),
+        vim_seekell_normal_foreground: this
+            .vim_seekell_normal_foreground
+            .as_ref()
+            .and_then(|color| try_parse_color(color).ok()),
+        vim_seekell_select_foreground: this
+            .vim_seekell_select_foreground
+            .as_ref()
+            .and_then(|color| try_parse_color(color).ok()),
     }
 }
 

@@ -1737,7 +1737,7 @@ fn keymap_page() -> SettingsPage {
         ]
     }
 
-    fn modal_editing_section() -> [SettingsPageItem; 3] {
+    fn modal_editing_section() -> [SettingsPageItem; 4] {
         [
             SettingsPageItem::SectionHeader("Modal Editing"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -1760,6 +1760,18 @@ fn keymap_page() -> SettingsPage {
                     json_path: Some("helix_mode"),
                     pick: |settings_content| settings_content.helix_mode.as_ref(),
                     write: write_helix_mode,
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Seekell Mode",
+                description: "Enable Seekell mode and key bindings.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("seekell_mode"),
+                    pick: |settings_content| settings_content.seekell_mode.as_ref(),
+                    write: write_seekell_mode,
                 }),
                 metadata: None,
                 files: USER,
@@ -11826,8 +11838,13 @@ fn write_vim_mode(settings: &mut SettingsContent, value: Option<bool>, _: &App) 
 }
 
 fn write_vim_mode_inner(settings: &mut SettingsContent, value: Option<bool>) {
-    if value == Some(true) && settings.helix_mode == Some(true) {
-        settings.helix_mode = Some(false);
+    if value == Some(true) {
+        if settings.helix_mode == Some(true) {
+            settings.helix_mode = Some(false);
+        }
+        if settings.seekell_mode == Some(true) {
+            settings.seekell_mode = Some(false);
+        }
     }
     settings.vim_mode = value;
 }
@@ -11839,10 +11856,32 @@ fn write_helix_mode(settings: &mut SettingsContent, value: Option<bool>, _: &App
 }
 
 fn write_helix_mode_inner(settings: &mut SettingsContent, value: Option<bool>) {
-    if value == Some(true) && settings.vim_mode == Some(true) {
-        settings.vim_mode = Some(false);
+    if value == Some(true) {
+        if settings.vim_mode == Some(true) {
+            settings.vim_mode = Some(false);
+        }
+        if settings.seekell_mode == Some(true) {
+            settings.seekell_mode = Some(false);
+        }
     }
     settings.helix_mode = value;
+}
+
+/// Updates the `seekell_mode` setting, disabling Vim and Helix modes when enabled.
+fn write_seekell_mode(settings: &mut SettingsContent, value: Option<bool>, _: &App) {
+    write_seekell_mode_inner(settings, value);
+}
+
+fn write_seekell_mode_inner(settings: &mut SettingsContent, value: Option<bool>) {
+    if value == Some(true) {
+        if settings.vim_mode == Some(true) {
+            settings.vim_mode = Some(false);
+        }
+        if settings.helix_mode == Some(true) {
+            settings.helix_mode = Some(false);
+        }
+    }
+    settings.seekell_mode = value;
 }
 
 #[cfg(test)]
@@ -11850,43 +11889,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_write_vim_helix_mode() {
-        // Enabling vim mode while `vim_mode` and `helix_mode` are not yet set
-        // should only update the `vim_mode` setting.
+    fn test_write_modal_editing_modes() {
         let mut settings = SettingsContent::default();
         write_vim_mode_inner(&mut settings, Some(true));
         assert_eq!(settings.vim_mode, Some(true));
         assert_eq!(settings.helix_mode, None);
+        assert_eq!(settings.seekell_mode, None);
 
-        // Enabling helix mode while `vim_mode` and `helix_mode` are not yet set
-        // should only update the `helix_mode` setting.
-        let mut settings = SettingsContent::default();
         write_helix_mode_inner(&mut settings, Some(true));
-        assert_eq!(settings.helix_mode, Some(true));
-        assert_eq!(settings.vim_mode, None);
-
-        // Disabling helix mode should only touch `helix_mode` setting when
-        // `vim_mode` is not set.
-        write_helix_mode_inner(&mut settings, Some(false));
-        assert_eq!(settings.helix_mode, Some(false));
-        assert_eq!(settings.vim_mode, None);
-
-        // Enabling vim mode should update `vim_mode` but leave `helix_mode`
-        // untouched.
-        write_vim_mode_inner(&mut settings, Some(true));
-        assert_eq!(settings.vim_mode, Some(true));
-        assert_eq!(settings.helix_mode, Some(false));
-
-        // Enabling helix mode should update `helix_mode` and disable
-        // `vim_mode`.
-        write_helix_mode_inner(&mut settings, Some(true));
-        assert_eq!(settings.helix_mode, Some(true));
         assert_eq!(settings.vim_mode, Some(false));
+        assert_eq!(settings.helix_mode, Some(true));
+        assert_eq!(settings.seekell_mode, None);
 
-        // Enabling vim mode should update `vim_mode` and disable
-        // `helix_mode`.
+        write_seekell_mode_inner(&mut settings, Some(true));
+        assert_eq!(settings.vim_mode, Some(false));
+        assert_eq!(settings.helix_mode, Some(false));
+        assert_eq!(settings.seekell_mode, Some(true));
+
         write_vim_mode_inner(&mut settings, Some(true));
         assert_eq!(settings.vim_mode, Some(true));
         assert_eq!(settings.helix_mode, Some(false));
+        assert_eq!(settings.seekell_mode, Some(false));
+
+        write_seekell_mode_inner(&mut settings, Some(false));
+        assert_eq!(settings.seekell_mode, Some(false));
+        assert_eq!(settings.vim_mode, Some(true));
     }
 }

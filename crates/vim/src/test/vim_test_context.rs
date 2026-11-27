@@ -187,6 +187,14 @@ impl VimTestContext {
         })
     }
 
+    pub fn enable_seekell(&mut self) {
+        self.cx.update(|_, cx| {
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |s| s.seekell_mode = Some(true));
+            });
+        })
+    }
+
     pub fn set_use_system_clipboard(&mut self, value: UseSystemClipboard) {
         self.cx.update(|_, cx| {
             SettingsStore::update_global(cx, |store, cx| {

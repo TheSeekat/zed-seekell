@@ -9,7 +9,7 @@ use ui::{
     ButtonLike, CircularProgress, KeyBinding, KeyBindingStyle, prelude::*, tooltip_container,
 };
 use util::ResultExt;
-use vim_mode_setting::{HelixModeSetting, VimModeSetting};
+use vim_mode_setting::{HelixModeSetting, SeekellModeSetting, VimModeSetting};
 use workspace::{HideStatusItem, StatusBarSettings, StatusItemView, item::ItemHandle};
 
 use crate::{
@@ -108,6 +108,7 @@ impl PendingKeystrokesIndicator {
             && status_bar_settings.pending_keystrokes_indicator
             && !VimModeSetting::is_enabled(cx)
             && !HelixModeSetting::is_enabled(cx)
+            && !SeekellModeSetting::is_enabled(cx)
     }
 
     fn popover_enabled(cx: &App) -> bool {

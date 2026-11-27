@@ -51,6 +51,8 @@ pub enum Mode {
     VisualBlock,
     HelixNormal,
     HelixSelect,
+    SeekellNormal,
+    SeekellSelect,
 }
 
 impl Display for Mode {
@@ -64,6 +66,8 @@ impl Display for Mode {
             Mode::VisualBlock => write!(f, "VISUAL BLOCK"),
             Mode::HelixNormal => write!(f, "NORMAL"),
             Mode::HelixSelect => write!(f, "SELECT"),
+            Mode::SeekellNormal => write!(f, "NORMAL"),
+            Mode::SeekellSelect => write!(f, "SELECT"),
         }
     }
 }
@@ -71,8 +75,8 @@ impl Display for Mode {
 impl Mode {
     pub fn is_visual(&self) -> bool {
         match self {
-            Self::Visual | Self::VisualLine | Self::VisualBlock | Self::HelixSelect => true,
-            Self::Normal | Self::Insert | Self::Replace | Self::HelixNormal => false,
+            Self::Visual | Self::VisualLine | Self::VisualBlock | Self::HelixSelect | Self::SeekellSelect => true,
+            Self::Normal | Self::Insert | Self::Replace | Self::HelixNormal | Self::SeekellNormal => false,
         }
     }
 
@@ -80,13 +84,17 @@ impl Mode {
         matches!(self, Self::HelixNormal | Self::HelixSelect)
     }
 
-    /// `HelixNormal` qualifies because its cursor is itself a one-character selection.
+    pub fn is_seekell(&self) -> bool {
+        matches!(self, Self::SeekellNormal | Self::SeekellSelect)
+    }
+
+    /// HelixNormal and SeekellNormal qualify because their cursors are one-character selections.
     pub fn has_selection(&self) -> bool {
-        self.is_visual() || matches!(self, Self::HelixNormal)
+        self.is_visual() || matches!(self, Self::HelixNormal | Self::SeekellNormal)
     }
 
     pub fn is_normal(&self) -> bool {
-        matches!(self, Self::Normal | Self::HelixNormal)
+        matches!(self, Self::Normal | Self::HelixNormal | Self::SeekellNormal)
     }
 }
 
@@ -170,6 +178,23 @@ pub enum Operator {
         first_char: Option<char>,
         labels: Vec<HelixJumpLabel>,
     },
+    SeekellMatch,
+    SeekellNext {
+        around: bool,
+    },
+    SeekellPrevious {
+        around: bool,
+    },
+    SeekellSurroundAdd,
+    SeekellSurroundReplace {
+        replaced_char: Option<char>,
+    },
+    SeekellSurroundDelete,
+    SeekellJump {
+        behaviour: SeekellJumpBehaviour,
+        first_char: Option<char>,
+        labels: Vec<SeekellJumpLabel>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -180,6 +205,20 @@ pub struct HelixJumpLabel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelixJumpBehaviour {
+    Move,
+    MoveToWordStart,
+    Extend,
+    ExtendToWordStart,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeekellJumpLabel {
+    pub label: [char; 2],
+    pub range: Range<Anchor>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeekellJumpBehaviour {
     Move,
     MoveToWordStart,
     Extend,
@@ -1069,6 +1108,7 @@ pub struct SearchState {
     pub prior_operator: Option<Operator>,
     pub prior_mode: Mode,
     pub helix_select: bool,
+    pub seekell_select: bool,
     pub _dismiss_subscription: Option<gpui::Subscription>,
 }
 
@@ -1116,6 +1156,13 @@ impl Operator {
             Operator::HelixNext { .. } => "helix_next",
             Operator::HelixPrevious { .. } => "helix_previous",
             Operator::HelixJump { .. } => "gw",
+            Operator::SeekellMatch => "seekell_m",
+            Operator::SeekellNext { .. } => "seekell_next",
+            Operator::SeekellPrevious { .. } => "seekell_previous",
+            Operator::SeekellJump { .. } => "seekell_gw",
+            Operator::SeekellSurroundAdd => "seekell_ms",
+            Operator::SeekellSurroundReplace { .. } => "seekell_mr",
+            Operator::SeekellSurroundDelete => "seekell_md",
             Operator::HelixSurroundAdd => "helix_ms",
             Operator::HelixSurroundReplace { .. } => "helix_mr",
             Operator::HelixSurroundDelete => "helix_md",
@@ -1152,6 +1199,18 @@ impl Operator {
                 replaced_char: Some(c),
             } => format!("mr{}", c),
             Operator::HelixSurroundDelete => "md".to_string(),
+            Operator::SeekellMatch => "m".to_string(),
+            Operator::SeekellNext { .. } => "]".to_string(),
+            Operator::SeekellPrevious { .. } => "[".to_string(),
+            Operator::SeekellJump { .. } => "gw".to_string(),
+            Operator::SeekellSurroundAdd => "ms".to_string(),
+            Operator::SeekellSurroundReplace {
+                replaced_char: None,
+            } => "mr".to_string(),
+            Operator::SeekellSurroundReplace {
+                replaced_char: Some(c),
+            } => format!("mr{}", c),
+            Operator::SeekellSurroundDelete => "md".to_string(),
             _ => self.id().to_string(),
         }
     }
@@ -1175,7 +1234,8 @@ impl Operator {
                 target: Some(_), ..
             }
             | Operator::DeleteSurrounds
-            | Operator::HelixJump { .. } => true,
+            | Operator::HelixJump { .. }
+            | Operator::SeekellJump { .. } => true,
             Operator::Change
             | Operator::Delete
             | Operator::Yank
@@ -1197,10 +1257,16 @@ impl Operator {
             | Operator::ToggleBlockComments
             | Operator::HelixMatch
             | Operator::HelixNext { .. }
-            | Operator::HelixPrevious { .. } => false,
+            | Operator::HelixPrevious { .. }
+            | Operator::SeekellMatch
+            | Operator::SeekellNext { .. }
+            | Operator::SeekellPrevious { .. } => false,
             Operator::HelixSurroundAdd
             | Operator::HelixSurroundReplace { .. }
-            | Operator::HelixSurroundDelete => true,
+            | Operator::HelixSurroundDelete
+            | Operator::SeekellSurroundAdd
+            | Operator::SeekellSurroundReplace { .. }
+            | Operator::SeekellSurroundDelete => true,
         }
     }
 
@@ -1228,9 +1294,14 @@ impl Operator {
             | Operator::Exchange
             | Operator::HelixNext { .. }
             | Operator::HelixPrevious { .. }
+            | Operator::SeekellNext { .. }
+            | Operator::SeekellPrevious { .. }
             | Operator::HelixSurroundAdd
             | Operator::HelixSurroundReplace { .. }
-            | Operator::HelixSurroundDelete => true,
+            | Operator::HelixSurroundDelete
+            | Operator::SeekellSurroundAdd
+            | Operator::SeekellSurroundReplace { .. }
+            | Operator::SeekellSurroundDelete => true,
             Operator::Yank
             | Operator::Object { .. }
             | Operator::FindForward { .. }
@@ -1247,7 +1318,9 @@ impl Operator {
             | Operator::RecordRegister
             | Operator::ReplayRegister
             | Operator::HelixMatch
-            | Operator::HelixJump { .. } => false,
+            | Operator::HelixJump { .. }
+            | Operator::SeekellMatch
+            | Operator::SeekellJump { .. } => false,
         }
     }
 }

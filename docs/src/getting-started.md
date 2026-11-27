@@ -86,6 +86,7 @@ You can also enable familiar keybindings:
 
 - **Vim**: Enable `vim_mode` in settings. See [Vim Mode](./vim.md).
 - **Helix**: Enable `helix_mode` in settings. See [Helix Mode](./helix.md).
+- **Seekell**: Enable `seekell_mode` in settings. See [Seekell Mode](./seekell.md).
 
 ## Join the Community
 

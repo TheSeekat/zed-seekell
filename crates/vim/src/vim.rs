@@ -7,6 +7,7 @@ mod change_list;
 mod command;
 mod digraph;
 mod helix;
+mod seekell;
 mod indent;
 mod insert;
 mod mode_indicator;
@@ -47,13 +48,14 @@ pub use settings::{
     ModeContent, Settings, SettingsStore, UseSystemClipboard, update_settings_file,
 };
 use state::{
-    HelixJumpBehaviour, HelixJumpLabel, Mode, Operator, RecordedSelection, SearchState, VimGlobals,
+    HelixJumpBehaviour, HelixJumpLabel, Mode, Operator, RecordedSelection, SearchState,
+    SeekellJumpBehaviour, SeekellJumpLabel, VimGlobals,
 };
 use std::{mem, ops::Range, sync::Arc};
 use surrounds::SurroundsType;
 use theme_settings::ThemeSettings;
 use ui::{IntoElement, SharedString, px};
-use vim_mode_setting::HelixModeSetting;
+use vim_mode_setting::{HelixModeSetting, SeekellModeSetting};
 use vim_mode_setting::VimModeSetting;
 use workspace::{self, Pane, Workspace};
 
@@ -66,6 +68,11 @@ enum HelixJumpNavigationOverlay {}
 
 pub(crate) const HELIX_JUMP_OVERLAY_KEY: NavigationOverlayKey =
     NavigationOverlayKey::unique::<HelixJumpNavigationOverlay>();
+
+enum SeekellJumpNavigationOverlay {}
+
+pub(crate) const SEEKELL_JUMP_OVERLAY_KEY: NavigationOverlayKey =
+    NavigationOverlayKey::unique::<SeekellJumpNavigationOverlay>();
 
 /// Number is used to manage vim's count. Pushing a digit
 /// multiplies the current value by 10 and adds the digit.
@@ -109,6 +116,22 @@ struct PushHelixNext {
 #[serde(deny_unknown_fields)]
 /// Selects the previous object.
 struct PushHelixPrevious {
+    around: bool,
+}
+
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Action)]
+#[action(namespace = vim)]
+#[serde(deny_unknown_fields)]
+/// Selects the next object.
+struct PushSeekellNext {
+    around: bool,
+}
+
+#[derive(Clone, Deserialize, JsonSchema, PartialEq, Action)]
+#[action(namespace = vim)]
+#[serde(deny_unknown_fields)]
+/// Selects the previous object.
+struct PushSeekellPrevious {
     around: bool,
 }
 
@@ -176,6 +199,8 @@ actions!(
         SwitchToVisualBlockMode,
         /// Switches to Helix-style normal mode.
         SwitchToHelixNormalMode,
+        /// Switches to Seekell-style normal mode.
+        SwitchToSeekellNormalMode,
         /// Clears any pending operators.
         ClearOperators,
         /// Clears the exchange register.
@@ -262,6 +287,14 @@ actions!(
         PushHelixSurroundReplace,
         /// Deletes surrounding characters in Helix mode.
         PushHelixSurroundDelete,
+        /// Starts a Seekell text-object match operation.
+        PushSeekellMatch,
+        /// Adds surrounding characters in Seekell mode.
+        PushSeekellSurroundAdd,
+        /// Replaces surrounding characters in Seekell mode.
+        PushSeekellSurroundReplace,
+        /// Deletes surrounding characters in Seekell mode.
+        PushSeekellSurroundDelete,
     ]
 );
 
@@ -273,6 +306,8 @@ actions!(
         ToggleVimMode,
         /// Toggles Helix mode on or off.
         ToggleHelixMode,
+        /// Toggles Seekell mode on or off.
+        ToggleSeekellMode,
     ]
 );
 
@@ -291,6 +326,9 @@ pub fn init(cx: &mut App) {
                 if let Some(helix_mode) = &mut setting.helix_mode {
                     *helix_mode = false;
                 }
+                if let Some(seekell_mode) = &mut setting.seekell_mode {
+                    *seekell_mode = false;
+                }
             })
         });
 
@@ -301,6 +339,23 @@ pub fn init(cx: &mut App) {
                 setting.helix_mode = Some(!currently_enabled);
                 if let Some(vim_mode) = &mut setting.vim_mode {
                     *vim_mode = false;
+                }
+                if let Some(seekell_mode) = &mut setting.seekell_mode {
+                    *seekell_mode = false;
+                }
+            })
+        });
+
+        workspace.register_action(|workspace, _: &ToggleSeekellMode, _, cx| {
+            let fs = workspace.app_state().fs.clone();
+            let currently_enabled = SeekellModeSetting::get_global(cx).0;
+            update_settings_file(fs, cx, move |setting, _| {
+                setting.seekell_mode = Some(!currently_enabled);
+                if let Some(vim_mode) = &mut setting.vim_mode {
+                    *vim_mode = false;
+                }
+                if let Some(helix_mode) = &mut setting.helix_mode {
+                    *helix_mode = false;
                 }
             })
         });
@@ -523,6 +578,7 @@ pub(crate) struct Vim {
     pub(crate) current_tx: Option<TransactionId>,
     pub(crate) current_anchor: Option<Selection<Anchor>>,
     pub(crate) helix_append_state: Option<HelixAppendState>,
+    pub(crate) seekell_append_state: Option<SeekellAppendState>,
     pub(crate) undo_modes: HashMap<TransactionId, Mode>,
     pub(crate) undo_last_line_tx: Option<TransactionId>,
     extended_pending_selection_id: Option<usize>,
@@ -540,6 +596,11 @@ pub(crate) struct Vim {
 /// Captured by `helix_append` so that escape can restore the pre-append
 /// selections when nothing was inserted, matching Helix.
 pub(crate) struct HelixAppendState {
+    pub(crate) selections_before_append: Vec<Range<Anchor>>,
+    pub(crate) cursors_after_append: Vec<Range<Anchor>>,
+}
+
+pub(crate) struct SeekellAppendState {
     pub(crate) selections_before_append: Vec<Range<Anchor>>,
     pub(crate) cursors_after_append: Vec<Range<Anchor>>,
 }
@@ -566,7 +627,14 @@ impl Vim {
         let editor = cx.entity();
 
         let initial_vim_mode = VimSettings::get_global(cx).default_mode;
-        let (mode, last_mode) = if HelixModeSetting::get_global(cx).0 {
+        let (mode, last_mode) = if SeekellModeSetting::get_global(cx).0 {
+            let initial_seekell_mode = match initial_vim_mode {
+                Mode::Normal => Mode::SeekellNormal,
+                Mode::Insert => Mode::Insert,
+                _ => unreachable!("Invalid default mode"),
+            };
+            (initial_seekell_mode, Mode::SeekellNormal)
+        } else if HelixModeSetting::get_global(cx).0 {
             let initial_helix_mode = match initial_vim_mode {
                 Mode::Normal => Mode::HelixNormal,
                 Mode::Insert => Mode::Insert,
@@ -592,6 +660,7 @@ impl Vim {
             undo_last_line_tx: None,
             current_anchor: None,
             helix_append_state: None,
+            seekell_append_state: None,
             extended_pending_selection_id: None,
             undo_modes: HashMap::default(),
 
@@ -623,10 +692,12 @@ impl Vim {
 
         let mut was_enabled = Vim::enabled(cx);
         let mut was_helix_enabled = HelixModeSetting::get_global(cx).0;
+        let mut was_seekell_enabled = SeekellModeSetting::get_global(cx).0;
         let mut was_toggle = VimSettings::get_global(cx).toggle_relative_line_numbers;
         cx.observe_global_in::<SettingsStore>(window, move |editor, window, cx| {
             let enabled = Vim::enabled(cx);
             let helix_enabled = HelixModeSetting::get_global(cx).0;
+            let seekell_enabled = SeekellModeSetting::get_global(cx).0;
             let toggle = VimSettings::get_global(cx).toggle_relative_line_numbers;
             if enabled && was_enabled && (toggle != was_toggle) {
                 if toggle {
@@ -639,10 +710,13 @@ impl Vim {
                 }
             }
             let helix_changed = was_helix_enabled != helix_enabled;
+            let seekell_changed = was_seekell_enabled != seekell_enabled;
             was_toggle = toggle;
             was_helix_enabled = helix_enabled;
+            was_seekell_enabled = seekell_enabled;
 
-            let state_changed = (was_enabled != enabled) || (was_enabled && helix_changed);
+            let state_changed = (was_enabled != enabled)
+                || (was_enabled && (helix_changed || seekell_changed));
             if !state_changed {
                 return;
             }
@@ -710,6 +784,13 @@ impl Vim {
                 cx,
                 |vim, _: &SwitchToHelixNormalMode, window, cx| {
                     vim.switch_mode(Mode::HelixNormal, true, window, cx)
+                },
+            );
+            Vim::action(
+                editor,
+                cx,
+                |vim, _: &SwitchToSeekellNormalMode, window, cx| {
+                    vim.switch_mode(Mode::SeekellNormal, true, window, cx)
                 },
             );
             Vim::action(editor, cx, |_, _: &PushForcedMotion, _, cx| {
@@ -968,6 +1049,27 @@ impl Vim {
                     cx,
                 );
             });
+            Vim::action(editor, cx, |vim, _: &PushSeekellMatch, window, cx| {
+                vim.push_operator(Operator::SeekellMatch, window, cx)
+            });
+            Vim::action(editor, cx, |vim, action: &PushSeekellNext, window, cx| {
+                vim.push_operator(
+                    Operator::SeekellNext {
+                        around: action.around,
+                    },
+                    window,
+                    cx,
+                );
+            });
+            Vim::action(editor, cx, |vim, action: &PushSeekellPrevious, window, cx| {
+                vim.push_operator(
+                    Operator::SeekellPrevious {
+                        around: action.around,
+                    },
+                    window,
+                    cx,
+                );
+            });
 
             Vim::action(
                 editor,
@@ -984,6 +1086,8 @@ impl Vim {
                         vim.update_editor(cx, |_, editor, cx| editor.paste(&Paste, window, cx));
                         if vim.mode == Mode::HelixSelect {
                             vim.switch_mode(Mode::HelixNormal, true, window, cx);
+                        } else if vim.mode == Mode::SeekellSelect {
+                            vim.switch_mode(Mode::SeekellNormal, true, window, cx);
                         }
                     }
                 },
@@ -992,6 +1096,7 @@ impl Vim {
             normal::register(editor, cx);
             insert::register(editor, cx);
             helix::register(editor, cx);
+            seekell::register(editor, cx);
             motion::register(editor, cx);
             command::register(editor, cx);
             replace::register(editor, cx);
@@ -1075,7 +1180,9 @@ impl Vim {
     }
 
     pub fn enabled(cx: &mut App) -> bool {
-        VimModeSetting::get_global(cx).0 || HelixModeSetting::get_global(cx).0
+        VimModeSetting::get_global(cx).0
+            || HelixModeSetting::get_global(cx).0
+            || SeekellModeSetting::get_global(cx).0
     }
 
     /// Called whenever an keystroke is typed so vim can observe all actions
@@ -1115,6 +1222,20 @@ impl Vim {
                         window,
                         cx,
                     );
+                }
+                operator @ Operator::SeekellJump { .. } if keystroke_event.action.is_none() => {
+                    let modifiers = keystroke_event.keystroke.modifiers;
+                    let mut input = keystroke_event.keystroke.key.chars();
+                    if !modifiers.control
+                        && !modifiers.alt
+                        && !modifiers.platform
+                        && !modifiers.function
+                        && let Some(input_char) = input.next()
+                        && input.next().is_none()
+                    {
+                        self.handle_seekell_jump_input(operator, input_char, window, cx);
+                        cx.stop_propagation();
+                    }
                 }
                 operator @ Operator::HelixJump { .. } if keystroke_event.action.is_none() => {
                     let modifiers = keystroke_event.keystroke.modifiers;
@@ -1237,6 +1358,7 @@ impl Vim {
             self.current_anchor.take();
             if mode != Mode::Insert {
                 self.helix_append_state.take();
+                self.seekell_append_state.take();
             }
             self.update_editor(cx, |_, editor, _| {
                 editor.clear_selection_drag_state();
@@ -1259,7 +1381,13 @@ impl Vim {
                 editor.set_relative_line_number(Some(is_relative), cx)
             });
         }
-        if HelixModeSetting::get_global(cx).0 {
+        if SeekellModeSetting::get_global(cx).0 {
+            if self.mode == Mode::Normal {
+                self.mode = Mode::SeekellNormal
+            } else if self.mode == Mode::Visual {
+                self.mode = Mode::SeekellSelect
+            }
+        } else if HelixModeSetting::get_global(cx).0 {
             if self.mode == Mode::Normal {
                 self.mode = Mode::HelixNormal
             } else if self.mode == Mode::Visual {
@@ -1270,7 +1398,7 @@ impl Vim {
         // Multi-key bindings in Insert mode temporarily insert their pending keys
         // and remove them only after the action runs. Refresh the selection anchors
         // afterward so they re-attach to the remaining text.
-        if last_mode == Mode::Insert && matches!(self.mode, Mode::Normal | Mode::HelixNormal) {
+        if last_mode == Mode::Insert && matches!(self.mode, Mode::Normal | Mode::HelixNormal | Mode::SeekellNormal) {
             cx.defer_in(window, |vim, _window, cx| {
                 vim.update_editor(cx, |_, editor, cx| {
                     editor.refresh_selection_anchors(cx);
@@ -1282,7 +1410,7 @@ impl Vim {
             return;
         }
 
-        if !mode.is_visual() && last_mode.is_visual() && !last_mode.is_helix() {
+        if !mode.is_visual() && last_mode.is_visual() && !last_mode.is_helix() && !last_mode.is_seekell() {
             self.create_visual_marks(last_mode, window, cx);
         }
 
@@ -1349,7 +1477,11 @@ impl Vim {
                 }
 
                 s.move_with(&mut |map, selection| {
-                    if last_mode.is_visual() && !last_mode.is_helix() && !mode.is_visual() {
+                    if last_mode.is_visual()
+                        && !last_mode.is_helix()
+                        && !last_mode.is_seekell()
+                        && !mode.is_visual()
+                    {
                         let mut point = selection.head();
                         if !selection.reversed && !selection.is_empty() {
                             point = movement::left(map, selection.head());
@@ -1403,7 +1535,7 @@ impl Vim {
                     match operator {
                         // Vim jump labels are transient navigation, so keep the
                         // user's normal cursor shape while waiting for the label.
-                        Operator::HelixJump { .. } => cursor_shape.normal,
+                        Operator::HelixJump { .. } | Operator::SeekellJump { .. } => cursor_shape.normal,
 
                         // Navigation operators -> Block cursor
                         Operator::FindForward { .. }
@@ -1421,9 +1553,9 @@ impl Vim {
                     cursor_shape.normal
                 }
             }
-            Mode::HelixNormal => cursor_shape.normal,
+            Mode::HelixNormal | Mode::SeekellNormal => cursor_shape.normal,
             Mode::Replace => cursor_shape.replace,
-            Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::HelixSelect => {
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::HelixSelect | Mode::SeekellSelect => {
                 cursor_shape.visual
             }
             Mode::Insert => match cursor_shape.insert {
@@ -1440,7 +1572,7 @@ impl Vim {
         if let Some(operator) = self.operator_stack.last() {
             if operator.is_waiting(self.mode) {
                 // Helix jump labels are commands that need to reach Vim before an active IME.
-                return !matches!(operator, Operator::HelixJump { .. });
+                return !matches!(operator, Operator::HelixJump { .. } | Operator::SeekellJump { .. });
             }
         }
         self.editor_input_enabled()
@@ -1457,11 +1589,13 @@ impl Vim {
             }
             Mode::Normal
             | Mode::HelixNormal
+            | Mode::SeekellNormal
             | Mode::Replace
             | Mode::Visual
             | Mode::VisualLine
             | Mode::VisualBlock
-            | Mode::HelixSelect => false,
+            | Mode::HelixSelect
+            | Mode::SeekellSelect => false,
         }
     }
 
@@ -1477,7 +1611,9 @@ impl Vim {
             | Mode::VisualBlock
             | Mode::Replace
             | Mode::HelixNormal
-            | Mode::HelixSelect => false,
+            | Mode::HelixSelect
+            | Mode::SeekellNormal
+            | Mode::SeekellSelect => false,
             Mode::Normal => true,
         }
     }
@@ -1490,6 +1626,8 @@ impl Vim {
             Mode::Replace => "replace",
             Mode::HelixNormal => "helix_normal",
             Mode::HelixSelect => "helix_select",
+            Mode::SeekellNormal => "seekell_normal",
+            Mode::SeekellSelect => "seekell_select",
         }
         .to_string();
 
@@ -1511,7 +1649,10 @@ impl Vim {
                 }
             } else if matches!(
                 active_operator,
-                Operator::HelixNext { .. } | Operator::HelixPrevious { .. }
+                Operator::HelixNext { .. }
+                    | Operator::HelixPrevious { .. }
+                    | Operator::SeekellNext { .. }
+                    | Operator::SeekellPrevious { .. }
             ) {
                 // Helix `[`/`]` take a curated, keymap-dispatched selector key
                 // rather than a motion over a range, so they keep `operator_id`
@@ -1536,6 +1677,8 @@ impl Vim {
             || mode == "operator"
             || mode == "helix_normal"
             || mode == "helix_select"
+            || mode == "seekell_normal"
+            || mode == "seekell_select"
         {
             context.add("VimControl");
         }
@@ -1544,6 +1687,9 @@ impl Vim {
         // bindings in those states (e.g. text objects after `mi`/`ma`).
         if self.mode.is_helix() {
             context.add("helix_mode");
+        }
+        if self.mode.is_seekell() {
+            context.add("seekell_mode");
         }
         context.set("vim_mode", mode);
         context.set("vim_operator", operator_id);
@@ -1804,6 +1950,8 @@ impl Vim {
     fn clear_operator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.active_operator(), Some(Operator::HelixJump { .. })) {
             self.clear_helix_jump_ui(window, cx);
+        } else if matches!(self.active_operator(), Some(Operator::SeekellJump { .. })) {
+            self.clear_seekell_jump_ui(window, cx);
         }
         Vim::take_count(cx);
         Vim::take_forced_motion(cx);
@@ -1938,6 +2086,132 @@ impl Vim {
         self.clear_helix_jump_ui(window, cx);
     }
 
+    fn clear_seekell_jump_ui(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.update_editor(cx, move |_, editor, cx| {
+            editor.clear_navigation_overlays(SEEKELL_JUMP_OVERLAY_KEY, cx);
+        });
+    }
+
+    fn apply_seekell_jump_ui(
+        &mut self,
+        overlays: Vec<NavigationTargetOverlay>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.clear_seekell_jump_ui(window, cx);
+        self.update_editor(cx, |_, editor, cx| {
+            editor.set_navigation_overlays(SEEKELL_JUMP_OVERLAY_KEY, overlays, cx);
+        })
+        .is_some()
+    }
+
+    fn handle_seekell_jump_input(
+        &mut self,
+        operator: Operator,
+        input_char: char,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Operator::SeekellJump {
+            behaviour,
+            first_char,
+            labels,
+        } = operator
+        else {
+            return;
+        };
+
+        let input = input_char.to_ascii_lowercase();
+        self.pop_operator(window, cx);
+
+        if let Some(first) = first_char {
+            let first = first.to_ascii_lowercase();
+            if let Some(candidate) = labels.into_iter().find(|label| {
+                label.label[0].eq_ignore_ascii_case(&first)
+                    && label.label[1].eq_ignore_ascii_case(&input)
+            }) {
+                self.finish_seekell_jump(candidate, behaviour, window, cx);
+            } else {
+                self.clear_seekell_jump_ui(window, cx);
+            }
+        } else {
+            if !labels
+                .iter()
+                .any(|label| label.label[0].eq_ignore_ascii_case(&input))
+            {
+                self.clear_seekell_jump_ui(window, cx);
+                return;
+            }
+
+            self.push_operator(
+                Operator::SeekellJump {
+                    behaviour,
+                    first_char: Some(input),
+                    labels,
+                },
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn finish_seekell_jump(
+        &mut self,
+        candidate: SeekellJumpLabel,
+        behaviour: SeekellJumpBehaviour,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_editor(cx, |_, editor, cx| match behaviour {
+            SeekellJumpBehaviour::Move => {
+                editor.change_selections(Default::default(), window, cx, |s| {
+                    s.select_anchor_ranges([candidate.range.clone()])
+                });
+            }
+            SeekellJumpBehaviour::MoveToWordStart => {
+                editor.change_selections(Default::default(), window, cx, |s| {
+                    // Vim users expect jump labels to behave like motions, leaving
+                    // normal mode at the label instead of selecting the word.
+                    s.select_anchor_ranges([candidate.range.start..candidate.range.start])
+                });
+            }
+            SeekellJumpBehaviour::ExtendToWordStart => {
+                editor.change_selections(Default::default(), window, cx, |s| {
+                    s.move_with(&mut |map, selection| {
+                        let word_start = candidate.range.start.to_display_point(map);
+                        let tail = selection.tail();
+
+                        if word_start >= tail {
+                            selection
+                                .set_head(motion::right(map, word_start, 1), SelectionGoal::None);
+                        } else {
+                            selection.set_head_tail(word_start, selection.end, SelectionGoal::None);
+                        }
+                    });
+                });
+            }
+            SeekellJumpBehaviour::Extend => {
+                editor.change_selections(Default::default(), window, cx, |s| {
+                    s.move_with(&mut |map, selection| {
+                        let word_start = candidate.range.start.to_display_point(map);
+                        let word_end = candidate.range.end.to_display_point(map);
+                        let tail = selection.tail();
+
+                        if word_start >= tail {
+                            // Jumping forward: extend head to end of target word
+                            selection.set_head(word_end, SelectionGoal::None);
+                        } else {
+                            // Jumping backward: extend backward while keeping current extent
+                            // Use current end as tail to preserve the selection
+                            selection.set_head_tail(word_start, selection.end, SelectionGoal::None);
+                        }
+                    });
+                });
+            }
+        });
+        self.clear_seekell_jump_ui(window, cx);
+    }
+
     fn active_operator(&self) -> Option<Operator> {
         self.operator_stack.last().cloned()
     }
@@ -1970,7 +2244,7 @@ impl Vim {
         cx: &mut Context<Self>,
     ) {
         match self.mode {
-            Mode::VisualLine | Mode::VisualBlock | Mode::Visual | Mode::HelixSelect => {
+            Mode::VisualLine | Mode::VisualBlock | Mode::Visual | Mode::HelixSelect | Mode::SeekellSelect => {
                 self.update_editor(cx, |vim, editor, cx| {
                     let original_mode = vim.undo_modes.get(transaction_id);
                     editor.change_selections(SelectionEffects::no_scroll(), window, cx, |s| {
@@ -2011,7 +2285,7 @@ impl Vim {
                     })
                 });
             }
-            Mode::Insert | Mode::Replace | Mode::HelixNormal => {}
+            Mode::Insert | Mode::Replace | Mode::HelixNormal | Mode::SeekellNormal => {}
         }
     }
 
@@ -2123,12 +2397,18 @@ impl Vim {
                     self.handle_helix_jump_input(operator, input_char, window, cx);
                 }
             }
+            Some(operator @ Operator::SeekellJump { .. }) => {
+                if let Some(input_char) = text.chars().next() {
+                    self.handle_seekell_jump_input(operator, input_char, window, cx);
+                }
+            }
             Some(Operator::Replace) => match self.mode {
                 Mode::Normal => self.normal_replace(text, window, cx),
                 Mode::Visual | Mode::VisualLine | Mode::VisualBlock => {
                     self.visual_replace(text, window, cx)
                 }
                 Mode::HelixNormal | Mode::HelixSelect => self.helix_replace(&text, window, cx),
+                Mode::SeekellNormal | Mode::SeekellSelect => self.seekell_replace(&text, window, cx),
                 _ => self.clear_operator(window, cx),
             },
             Some(Operator::Digraph { first_char }) => {
@@ -2232,6 +2512,60 @@ impl Vim {
                 }
                 _ => self.clear_operator(window, cx),
             },
+            Some(Operator::SeekellSurroundAdd) => match self.mode {
+                Mode::SeekellNormal | Mode::SeekellSelect => {
+                    self.update_editor(cx, |_, editor, cx| {
+                        editor.change_selections(Default::default(), window, cx, |s| {
+                            s.move_with(&mut |map, selection| {
+                                if selection.is_empty() {
+                                    selection.end = movement::right(map, selection.start);
+                                }
+                            });
+                        });
+                    });
+                    self.seekell_surround_add(&text, window, cx);
+                    self.switch_mode(Mode::SeekellNormal, false, window, cx);
+                    self.clear_operator(window, cx);
+                }
+                _ => self.clear_operator(window, cx),
+            },
+            Some(Operator::SeekellSurroundReplace {
+                replaced_char: Some(old),
+            }) => match self.mode {
+                Mode::SeekellNormal | Mode::SeekellSelect => {
+                    if let Some(new_char) = text.chars().next() {
+                        self.seekell_surround_replace(old, new_char, window, cx);
+                    }
+                    self.clear_operator(window, cx);
+                }
+                _ => self.clear_operator(window, cx),
+            },
+            Some(Operator::SeekellSurroundReplace {
+                replaced_char: None,
+            }) => match self.mode {
+                Mode::SeekellNormal | Mode::SeekellSelect => {
+                    if let Some(ch) = text.chars().next() {
+                        self.pop_operator(window, cx);
+                        self.push_operator(
+                            Operator::SeekellSurroundReplace {
+                                replaced_char: Some(ch),
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                _ => self.clear_operator(window, cx),
+            },
+            Some(Operator::SeekellSurroundDelete) => match self.mode {
+                Mode::SeekellNormal | Mode::SeekellSelect => {
+                    if let Some(ch) = text.chars().next() {
+                        self.seekell_surround_delete(ch, window, cx);
+                    }
+                    self.clear_operator(window, cx);
+                }
+                _ => self.clear_operator(window, cx),
+            },
             Some(Operator::Mark) => self.create_mark(text, window, cx),
             Some(Operator::RecordRegister) => {
                 self.record_register(text.chars().next().unwrap(), window, cx)
@@ -2291,7 +2625,9 @@ impl Vim {
         VimEditorSettingsState {
             cursor_shape: self.cursor_shape(cx),
             clip_at_line_ends: self.clip_at_line_ends(),
-            collapse_matches: !HelixModeSetting::get_global(cx).0 && !self.search.cmd_f_search,
+            collapse_matches: !HelixModeSetting::get_global(cx).0
+                && !SeekellModeSetting::get_global(cx).0
+                && !self.search.cmd_f_search,
             input_enabled: self.editor_input_enabled(),
             expects_character_input: self.expects_character_input(),
             autoindent: self.should_autoindent(),

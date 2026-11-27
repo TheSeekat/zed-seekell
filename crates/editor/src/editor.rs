@@ -2662,10 +2662,16 @@ impl Editor {
                     editor.refresh_sticky_headers(&editor.snapshot(window, cx), cx);
                 }
                 EditorEvent::Edited { .. } => {
-                    let vim_mode = vim_mode_setting::VimModeSetting::try_get(cx)
+                    let modal_editing = vim_mode_setting::VimModeSetting::try_get(cx)
                         .map(|vim_mode| vim_mode.0)
-                        .unwrap_or(false);
-                    if !vim_mode {
+                        .unwrap_or(false)
+                        || vim_mode_setting::HelixModeSetting::try_get(cx)
+                            .map(|helix_mode| helix_mode.0)
+                            .unwrap_or(false)
+                        || vim_mode_setting::SeekellModeSetting::try_get(cx)
+                            .map(|seekell_mode| seekell_mode.0)
+                            .unwrap_or(false);
+                    if !modal_editing {
                         let display_map = editor.display_snapshot(cx);
                         let selections = editor.selections.all_adjusted_display(&display_map);
                         let pop_state = editor
@@ -3368,7 +3374,7 @@ impl Editor {
 
     /// Returns the anchor to use as the rename target for a selection.
     ///
-    /// In selection-based modes, like vim's visual mode and helix, the rendered
+    /// In selection-based modes, like vim's visual mode, helix, and seekell, the rendered
     /// block cursor sits one position to the left of the selection's head,
     /// since the head is the exclusive end of a forward selection. Using the
     /// head
@@ -6021,18 +6027,6 @@ impl Editor {
 
     fn enable_wrap_selections_in_tag(&self, cx: &App) -> bool {
         let snapshot = self.buffer.read(cx).snapshot(cx);
-
-        // No selection can be in a language with wrap characters when neither the buffer nor the
-        // diff base text shown in its expanded deleted hunks has one.
-        if let Some(buffer) = snapshot.as_singleton()
-            && !buffer.has_language_with_wrap_characters()
-            && snapshot
-                .diff_for_buffer_id(buffer.remote_id())
-                .is_none_or(|diff| !diff.base_text().has_language_with_wrap_characters())
-        {
-            return false;
-        }
-
         for selection in self.selections.disjoint_anchors_arc().iter() {
             if snapshot
                 .language_at(selection.start)
@@ -8469,30 +8463,13 @@ impl Editor {
 
         let project = project.read(cx);
         let multi_buffer = self.buffer.read(cx);
+        let snapshot = multi_buffer.snapshot(cx);
 
-        if let Some(buffer) = multi_buffer.as_singleton() {
-            // A pending selection alone does not count, as in the general case below.
-            return !self.selections.disjoint_anchors().is_empty()
-                && project.supports_range_formatting(&buffer, cx);
-        }
-
-        let snapshot = multi_buffer.read(cx);
-        let mut previous_buffer_id = None;
         self.selections
             .disjoint_anchor_ranges()
             .flat_map(|range| [range.start, range.end])
-            .filter_map(|anchor| {
-                anchor.buffer_id().or_else(|| {
-                    snapshot
-                        .anchor_to_buffer_anchor(anchor)
-                        .map(|(_, buffer_snapshot)| buffer_snapshot.remote_id())
-                })
-            })
-            // Selections are ordered, so this collapses each run of selections in the same buffer
-            // into a single range formatting check. `Itertools::dedup` would read a whole run
-            // before yielding its buffer.
-            .filter(|buffer_id| previous_buffer_id.replace(*buffer_id) != Some(*buffer_id))
-            .filter_map(|buffer_id| multi_buffer.buffer(buffer_id))
+            .filter_map(|anchor| snapshot.anchor_to_buffer_anchor(anchor))
+            .filter_map(|(_, buffer_snapshot)| multi_buffer.buffer(buffer_snapshot.remote_id()))
             .any(|buffer| project.supports_range_formatting(&buffer, cx))
     }
 

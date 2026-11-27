@@ -656,6 +656,29 @@ pub fn bracket_pair_for_str_helix(text: &str) -> BracketPair {
         })
 }
 
+/// Resolve a character to its surround pair using Seekell semantics (no Vim aliases).
+/// Returns None only for 'm' (match nearest). Unknown chars map to symmetric pairs.
+pub fn surround_pair_for_char_seekell(ch: char) -> Option<SurroundPair> {
+    if ch == 'm' {
+        return None;
+    }
+    literal_surround_pair(ch).or_else(|| Some(SurroundPair::new(ch, ch)))
+}
+
+pub fn bracket_pair_for_str_seekell(text: &str) -> BracketPair {
+    text.chars()
+        .next()
+        .and_then(surround_pair_for_char_seekell)
+        .map(|p| p.to_bracket_pair())
+        .unwrap_or_else(|| BracketPair {
+            start: text.to_string(),
+            end: text.to_string(),
+            close: true,
+            surround: true,
+            newline: false,
+        })
+}
+
 #[cfg(test)]
 mod test {
     use gpui::KeyBinding;
@@ -1817,7 +1840,10 @@ mod test {
 
     #[test]
     fn test_surround_pair_for_char() {
-        use super::{SURROUND_PAIRS, surround_pair_for_char_helix, surround_pair_for_char_vim};
+        use super::{
+            SURROUND_PAIRS, surround_pair_for_char_helix, surround_pair_for_char_seekell,
+            surround_pair_for_char_vim,
+        };
 
         fn as_tuple(pair: Option<super::SurroundPair>) -> Option<(char, char)> {
             pair.map(|p| (p.open, p.close))
@@ -1850,5 +1876,12 @@ mod test {
             Some(('*', '*'))
         );
         assert_eq!(surround_pair_for_char_helix('m'), None);
+
+        // Seekell resolves literal chars and falls back to symmetric pairs.
+        assert_eq!(
+            as_tuple(surround_pair_for_char_seekell('*')),
+            Some(('*', '*'))
+        );
+        assert_eq!(surround_pair_for_char_seekell('m'), None);
     }
 }

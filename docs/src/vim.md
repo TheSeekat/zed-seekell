@@ -417,7 +417,7 @@ Vim mode adds several contexts to the `"Editor"` context:
 
 | Operator             | Description                                                                                                                                                                        |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VimControl           | Indicates that vim keybindings should work. Currently an alias for `vim_mode == normal \|\| vim_mode == visual \|\| vim_mode == operator`, but the definition may change over time |
+| VimControl           | Indicates that modal keybindings should work. Applies in Vim normal/visual/operator modes and in Helix/Seekell normal/select modes.                                               |
 | vim_mode == normal   | Normal mode                                                                                                                                                                        |
 | vim_mode == visual   | Visual mode                                                                                                                                                                        |
 | vim_mode == insert   | Insert mode                                                                                                                                                                        |
@@ -426,6 +426,7 @@ Vim mode adds several contexts to the `"Editor"` context:
 | vim_mode == operator | Waiting for another binding to trigger (e.g., after typing `c` or `d`)                                                                                                             |
 | vim_operator         | Set to `none` unless `vim_mode == operator`, in which case it is set to the current operator's default keybinding (e.g., after typing `d`, `vim_operator == d`)                    |
 | helix_mode           | Set when the current mode is a Helix mode (`helix_normal` or `helix_select`), including while an operator is pending and `vim_mode` reports `operator` or `waiting`                |
+| seekell_mode         | Set when the current mode is a Seekell mode (`seekell_normal` or `seekell_select`), including while an operator is pending and `vim_mode` reports `operator` or `waiting`          |
 
 > **Note**: Contexts are matched only on one level at a time. So it is possible to use the expression `"Editor && vim_mode == normal"`, but `"Workspace && vim_mode == normal"` will never match because we set the vim context at the `"Editor"` level.
 
@@ -541,7 +542,7 @@ The [Sneak motion](https://github.com/justinmk/vim-sneak) feature allows for qui
 }
 ```
 
-The Helix-style jump-to-word action shows jump labels at visible word starts. It has no default binding in Vim mode, but you can enable it by adding a keybinding to your keymap. This example uses `g w`, which matches the default Helix binding, but overrides Vim mode's default rewrap binding.
+The Helix-style jump-to-word action shows jump labels at visible word starts. Helix mode exposes it as `vim::HelixJumpToWord`; Seekell has an independent `vim::SeekellJumpToWord` action. These actions have no default binding in Vim mode, but you can enable either by adding a keybinding to your keymap. The following example uses the Helix action and its default `g w` binding.
 
 ```json [keymap]
 {
@@ -591,7 +592,7 @@ You can change the following settings to modify vim mode's behavior:
 
 | Property                     | Description                                                                                                                                                                                   | Default Value |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| default_mode                 | The default mode to start in. One of "normal", "insert", "replace", "visual", "visual_line", "visual_block", "helix_normal".                                                                  | "normal"      |
+| default_mode                 | The default mode to start in. One of "normal", "insert", "replace", "visual", "visual_line", "visual_block", "helix_normal".                               | "normal"      |
 | use_system_clipboard         | Determines how system clipboard is used:<br><ul><li>"always": use for all operations</li><li>"never": only use when explicitly specified</li><li>"on_yank": use for yank operations</li></ul> | "always"      |
 | use_multiline_find           | deprecated                                                                                                                                                                                    |
 | use_smartcase_find           | If `true`, `f` and `t` motions are case-insensitive when the target letter is lowercase.                                                                                                      | false         |

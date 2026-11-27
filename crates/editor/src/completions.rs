@@ -1086,7 +1086,7 @@ impl Editor {
         }
 
         // After the code completion is finished, we should finalize the last transaction.
-        // This ensure vim/helix not group the edits together.
+        // This ensure vim/helix/seekell not group the edits together.
         self.buffer
             .update(cx, |buffer, cx| buffer.finalize_last_transaction(cx));
 

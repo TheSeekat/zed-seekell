@@ -3587,6 +3587,16 @@ Numbers from `6` to `100` pixels, inclusive.
 
 `boolean` values
 
+## Seekell Mode
+
+- Description: Whether or not to enable Seekell mode. See the [Seekell documentation](../seekell.md) for more details.
+- Setting: `seekell_mode`
+- Default: `false`
+
+**Options**
+
+`boolean` values
+
 ## Hidden Files {#hidden-files}
 
 - Setting: `hidden_files`

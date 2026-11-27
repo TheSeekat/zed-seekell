@@ -9,7 +9,7 @@ use serde::Deserialize;
 use settings::Settings;
 use std::cmp;
 use text::LineEnding;
-use vim_mode_setting::HelixModeSetting;
+use vim_mode_setting::{HelixModeSetting, SeekellModeSetting};
 
 use crate::{
     Vim,
@@ -288,7 +288,9 @@ impl Vim {
             });
         });
 
-        if HelixModeSetting::get_global(cx).0 {
+        if SeekellModeSetting::get_global(cx).0 {
+            self.switch_mode(Mode::SeekellNormal, true, window, cx);
+        } else if HelixModeSetting::get_global(cx).0 {
             self.switch_mode(Mode::HelixNormal, true, window, cx);
         } else {
             self.switch_mode(Mode::Normal, true, window, cx);
