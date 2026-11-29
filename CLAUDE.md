@@ -40,19 +40,106 @@ edit / normal / visual / menu). Ideas worth porting, when asked:
 
 Do not port anything from the Emacs design wholesale. Check what Zed already offers first.
 
-## How the code is organized (verify before relying on this)
+## How seekell is wired in (verified 2026-11-29)
 
-- `crates/vim/` holds vim mode and also helix mode. Look at `src/vim.rs`, `src/state.rs`
-  (the `Mode` enum and cursor shape per mode), `src/helix.rs`, `src/normal.rs`.
-- `crates/vim_mode_setting/` holds the settings that toggle vim / helix mode. Seekell's
-  toggle follows the same pattern.
-- `assets/keymaps/vim.json` is the keymap that vim and helix modes match on via key
-  contexts (for example `vim_mode == normal`). Seekell gets its own section, and a new
-  context identifier such as `seekell_mode == goto`.
-- Default settings live under `assets/settings/`. Add the seekell setting there too.
+Current state: seekell is a renamed **copy of helix mode** that has not been trimmed yet.
+It is not an independent crate: it is another flavour of the shared `Vim` state machine in
+`crates/vim/`. Keep this section up to date as seekell changes. Use function and type names
+to find code (`rg`), not line numbers.
 
-Seekell was started by copying helix mode and stripping it down. Anything still named
-"helix" inside seekell code is a leftover that should be renamed or removed.
+### Runtime flow
+
+1. Setting `"seekell_mode": true` → `SeekellModeSetting`
+   (`crates/vim_mode_setting/src/vim_mode_setting.rs`). The vim, helix and seekell toggles
+   switch each other off.
+2. `load_default_keymap` in `crates/zed/src/zed.rs` loads **all** of
+   `assets/keymaps/vim.json` when seekell is on.
+3. `Vim::enabled()` is true for seekell, so every editor gets a `Vim` state object.
+   `Vim::new` picks the starting mode (currently `Mode::SeekellNormal`).
+4. `Vim::extend_key_context` turns the mode into keymap context: `vim_mode == seekell_normal`
+   / `seekell_select`, a `seekell_mode` flag, `VimControl`, `vim_operator == seekell_*`.
+5. Keys in `vim.json` dispatch `vim::Seekell*` actions, registered in `seekell::register`.
+   Motions go through the shared `Vim::motion` (`motion.rs`), which sends seekell modes to
+   `seekell_normal_motion` / `seekell_select_motion`.
+
+### Mode plumbing (shared code: edit minimally)
+
+- `crates/vim/src/state.rs`
+  - `enum Mode` holds `SeekellNormal` and `SeekellSelect`. The `Display` impl gives the
+    status-bar label.
+  - `Mode::is_seekell()`: every new seekell mode must be added here.
+  - `enum Operator` holds the pending-key states `SeekellMatch`, `SeekellNext`/`Previous`,
+    `SeekellSurround*` and `SeekellJump`. Each variant also appears in `id()` (the
+    `vim_operator` context name), `status()`, `is_waiting()` and `starts_dot_recording()`.
+- `crates/vim/src/vim.rs`
+  - `Vim::new`: the starting mode.
+  - `switch_mode`: maps vim `Normal`/`Visual` onto seekell modes when seekell is enabled.
+  - `cursor_shape`: the cursor per mode. Target: `CursorShape::Bar` for edit mode,
+    `CursorShape::Hollow` for sub-modes.
+  - `editor_input_enabled` / `expects_character_input`: whether typing inserts text.
+    It is true only for `Insert`/`Replace` today.
+  - `extend_key_context`: the context strings for the keymap.
+  - The `SwitchToSeekellNormalMode`, `ToggleSeekellMode` and `PushSeekell*` actions and
+    their handlers.
+  - Jump-label UI: `handle_seekell_jump_input`, `apply_seekell_jump_ui`,
+    `SEEKELL_JUMP_OVERLAY_KEY`.
+- `crates/vim/src/insert.rs`: Escape out of `Insert` goes to `SeekellNormal`.
+- `crates/vim/src/normal.rs`: `SeekellDelete`, `SeekellCollapseSelection`, and the dispatch
+  of `SeekellMatch`/`Next`/`Previous` operators to the object selection.
+- `crates/vim/src/mode_indicator.rs`: status-bar colours per mode (theme keys
+  `vim.seekell_*` live in the `theme` / `settings_content` crates).
+- Small `|| seekell` additions also exist in `motion.rs`, `indent.rs`, `object.rs`,
+  `surrounds.rs`, `visual.rs` and `normal/{convert,paste,search}.rs`.
+- Test helper: `VimTestContext::enable_seekell()` in `src/test/vim_test_context.rs`.
+
+### Seekell's own code (free to change)
+
+- `crates/vim/src/seekell.rs`: the `actions!` list (every `vim::Seekell*` name) and
+  `register()`, followed by the helix-style motions, yank, insert, append, select lines,
+  regex select, substitute and select next/previous. Jump-to-word labels (`gw`) are a large
+  self-contained block (`seekell_jump_to_word` and helpers). The tests at the end are copied
+  helix tests.
+- `crates/vim/src/seekell/`: `object.rs`, `boundary.rs` and `select.rs` (text objects for
+  `mi`/`ma`/`]`/`[`), `surround.rs` (`ms`/`mr`/`md`), `paste.rs`, and `duplicate.rs`
+  (duplicate selection above/below).
+- To remove a feature: delete the action in `actions!`, its line in `register()`, its
+  function, any `Operator` variant, and its bindings in `vim.json`, all in the same change.
+
+### Keymap
+
+- Layer order (`load_default_keymap`): Zed default keymap → base keymap (none when "Zed" is
+  selected) → `vim.json` → the user's `keymap.json`. The binding with the more specific
+  context wins (Editor beats Pane beats Workspace). Between equally specific bindings, the
+  one loaded later wins. `"key": null` hides a key from the same layer and earlier layers.
+  Use "dev: open key context view" in the running editor to see which binding fires.
+- `assets/keymaps/vim.json` has sections with contexts `vim_mode == seekell_normal`,
+  `seekell_select`, `(seekell_normal || seekell_select) && !menu` (the main helix-style
+  layout), and `vim_operator == seekell_*`. Seekell was also added to some shared contexts
+  such as `(vim_mode == normal || vim_mode == helix_normal || vim_mode == seekell_normal)`.
+  Remove seekell from those rather than editing the shared bindings.
+- **Known clash:** seekell currently types text in the shared `Mode::Insert`, whose context
+  is `vim_mode == insert` with no `seekell_mode` flag, so seekell's typing keys cannot be
+  targeted separately and vim's insert section applies (`ctrl-x …` prefix, `ctrl-o`
+  TemporaryNormal, `ctrl-w`, `ctrl-k`, …). The planned seekell edit mode needs its own mode
+  and context (for example `vim_mode == seekell_edit`, without `VimControl`). Zed's default
+  editor bindings then still apply underneath it.
+
+### Settings and UI toggles (done, leave alone)
+
+`crates/settings_content/src/settings_content.rs`, `assets/settings/default.json`,
+`crates/zed/src/zed.rs`, `crates/zed/src/zed/quick_action_bar.rs`,
+`crates/settings_ui/src/page_data.rs`, `crates/which_key/`.
+
+### Plan for moving to the target design
+
+1. Add a `Mode::SeekellEdit` base mode (bar cursor, `editor_input_enabled` true, its own
+   key context) and start in it.
+2. Add sub-modes (for example `SeekellGoto`) with a hollow cursor and their own contexts.
+3. Trim the helix leftovers (`SeekellNormal`/`SeekellSelect` and the unwanted features)
+   one at a time, running `cargo check -p vim` after each step.
+
+Anything still named "helix" inside seekell code is a leftover that should be renamed or
+removed.
 
 ## Rules for working in this repo
 
