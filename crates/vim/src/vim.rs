@@ -631,7 +631,9 @@ impl Vim {
             let initial_seekell_mode = match initial_vim_mode {
                 Mode::Normal => Mode::SeekellNormal,
                 Mode::Insert => Mode::Insert,
-                _ => unreachable!("Invalid default mode"),
+                // `default_mode` is only ever Normal or Insert; fall back to
+                // the Seekell base mode instead of panicking.
+                _ => Mode::SeekellNormal,
             };
             (initial_seekell_mode, Mode::SeekellNormal)
         } else if HelixModeSetting::get_global(cx).0 {
