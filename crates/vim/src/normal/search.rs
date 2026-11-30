@@ -289,7 +289,6 @@ impl Vim {
             prior_operator: self.operator_stack.last().cloned(),
             prior_mode,
             helix_select: false,
-            seekell_select: false,
             _dismiss_subscription: Some(subscription),
         }
     }
@@ -312,7 +311,7 @@ impl Vim {
         let new_selections = self.editor_selections(window, cx);
         let result = pane.update(cx, |pane, cx| {
             let search_bar = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>()?;
-            if self.search.helix_select || self.search.seekell_select {
+            if self.search.helix_select {
                 search_bar.update(cx, |search_bar, cx| {
                     search_bar.select_all_matches(&Default::default(), window, cx)
                 });

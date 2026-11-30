@@ -560,13 +560,13 @@ impl Vim {
         let count = Self::take_count(cx);
 
         match self.mode {
-            Mode::Normal | Mode::HelixNormal | Mode::SeekellNormal => {
+            Mode::Normal | Mode::HelixNormal => {
                 self.normal_object(object, count, opening, window, cx)
             }
-            Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::HelixSelect | Mode::SeekellSelect => {
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::HelixSelect => {
                 self.visual_object(object, count, window, cx)
             }
-            Mode::Insert | Mode::Replace => {
+            Mode::Insert | Mode::Replace | Mode::SeekellEdit | Mode::SeekellGoto | Mode::SeekellWindow | Mode::SeekellCommand => {
                 // Shouldn't execute a text object in insert mode. Ignoring
             }
         }

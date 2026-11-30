@@ -212,7 +212,9 @@ impl Vim {
                         }
                     }
 
-                    Mode::HelixNormal | Mode::HelixSelect | Mode::SeekellNormal | Mode::SeekellSelect => {
+                    Mode::HelixNormal
+                    | Mode::HelixSelect
+                    | Mode::SeekellEdit | Mode::SeekellGoto | Mode::SeekellWindow | Mode::SeekellCommand => {
                         if selection.is_empty() {
                             // Handle empty selection by operating on single character
                             let start = selection.start;
@@ -256,7 +258,7 @@ impl Vim {
                 })
             });
         });
-        if self.mode != Mode::HelixNormal && self.mode != Mode::SeekellNormal {
+        if self.mode != Mode::HelixNormal {
             self.switch_mode(Mode::Normal, true, window, cx)
         }
     }
@@ -465,27 +467,5 @@ mod test {
         cx.assert_state("The «QUICKˇ» brown fox", Mode::HelixNormal);
 
         // Cursor-only
-    }
-
-    #[gpui::test]
-    async fn test_change_case_seekell_mode(cx: &mut gpui::TestAppContext) {
-        let mut cx = VimTestContext::new(cx, true).await;
-
-        cx.enable_seekell();
-
-        cx.set_state("«hello worldˇ»", Mode::SeekellNormal);
-        cx.simulate_keystrokes("~");
-        cx.assert_state("«HELLO WORLDˇ»", Mode::SeekellNormal);
-
-        cx.set_state("The ˇquick brown", Mode::SeekellNormal);
-        cx.simulate_keystrokes("~");
-        cx.assert_state("The ˇQuick brown", Mode::SeekellNormal);
-        cx.simulate_keystrokes("~");
-        cx.assert_state("The ˇquick brown", Mode::SeekellNormal);
-
-        cx.set_state("The ˇquick brown fox", Mode::SeekellNormal);
-        cx.simulate_keystrokes("e");
-        cx.simulate_keystrokes("~");
-        cx.assert_state("The «QUICKˇ» brown fox", Mode::SeekellNormal);
     }
 }

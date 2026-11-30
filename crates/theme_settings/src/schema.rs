@@ -882,20 +882,20 @@ pub fn theme_colors_refinement(
             .as_ref()
             .and_then(|color| try_parse_color(color).ok())
             .or(status_colors.error),
-        vim_seekell_normal_background: this
-            .vim_seekell_normal_background
+        vim_seekell_edit_background: this
+            .vim_seekell_edit_background
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
-        vim_seekell_select_background: this
-            .vim_seekell_select_background
+        vim_seekell_sub_mode_background: this
+            .vim_seekell_sub_mode_background
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
-        vim_seekell_normal_foreground: this
-            .vim_seekell_normal_foreground
+        vim_seekell_edit_foreground: this
+            .vim_seekell_edit_foreground
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
-        vim_seekell_select_foreground: this
-            .vim_seekell_select_foreground
+        vim_seekell_sub_mode_foreground: this
+            .vim_seekell_sub_mode_foreground
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
     }

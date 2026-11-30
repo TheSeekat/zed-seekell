@@ -9881,6 +9881,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "language_server_edit_prediction"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "edit_prediction_types",
+ "editor",
+ "fuzzy",
+ "gpui",
+ "icons",
+ "language",
+ "log",
+ "lsp",
+ "project",
+ "release_channel",
+ "semver",
+ "settings",
+ "snippet",
+ "text",
+ "theme",
+ "theme_settings",
+]
+
+[[package]]
 name = "language_tools"
 version = "0.1.0"
 dependencies = [
@@ -22816,6 +22839,7 @@ dependencies = [
  "language_models",
  "language_onboarding",
  "language_selector",
+ "language_server_edit_prediction",
  "language_tools",
  "languages",
  "line_ending_selector",

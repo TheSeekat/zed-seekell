@@ -2,7 +2,7 @@
 
 use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, KeybindingKeystroke,
-    ScrollHandle, Subscription, WeakEntity, Window,
+    ScrollHandle, SharedString, Subscription, WeakEntity, Window,
 };
 use settings::Settings;
 use std::rc::Rc;
@@ -11,7 +11,7 @@ use ui::{DynamicSpacing, prelude::*};
 use workspace::Workspace;
 
 use crate::{
-    bindings_for_which_key, map_pending_keystrokes,
+    bindings_for_seekell_sub_mode, bindings_for_which_key, map_pending_keystrokes,
     pending_bindings::{PendingBindingRow, PendingBindings, prepare_pending_bindings},
 };
 
@@ -21,7 +21,9 @@ pub struct WhichKeyModal {
     scroll_handle: ScrollHandle,
     bindings: Rc<[PendingBindingRow]>,
     pending_keys: Rc<[KeybindingKeystroke]>,
-    _pending_input_subscription: Subscription,
+    /// Replaces the "is waiting for more keys…" header (seekell sub-modes).
+    header_label: Option<SharedString>,
+    _pending_input_subscription: Option<Subscription>,
     _focus_out_subscription: Subscription,
 }
 
@@ -41,18 +43,43 @@ impl WhichKeyModal {
             scroll_handle: ScrollHandle::new(),
             bindings: Rc::from([]),
             pending_keys: Rc::from([]),
-            _pending_input_subscription: cx.observe_pending_input(
+            header_label: None,
+            _pending_input_subscription: Some(cx.observe_pending_input(
                 window,
                 |this: &mut Self, window, cx| {
                     this.update_pending_keys(window, cx);
                 },
-            ),
+            )),
             _focus_out_subscription: window.on_focus_out(&focus_handle, cx, move |_, _, cx| {
                 handle.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
             }),
         };
         this.update_pending_keys(window, cx);
         this
+    }
+
+    /// Lists the keys of the focused seekell sub-mode (`mode_label`, for example "goto mode").
+    /// The caller closes it when the sub-mode ends.
+    pub fn new_for_seekell_sub_mode(
+        workspace: WeakEntity<Workspace>,
+        mode_label: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = window.focused(cx).unwrap_or(cx.focus_handle());
+        let handle = cx.weak_entity();
+        Self {
+            _workspace: workspace,
+            focus_handle: focus_handle.clone(),
+            scroll_handle: ScrollHandle::new(),
+            bindings: prepare_pending_bindings(bindings_for_seekell_sub_mode(window), cx).into(),
+            pending_keys: Rc::from([]),
+            header_label: Some(mode_label),
+            _pending_input_subscription: None,
+            _focus_out_subscription: window.on_focus_out(&focus_handle, cx, move |_, _, cx| {
+                handle.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
+            }),
+        }
     }
 
     fn update_pending_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -108,14 +135,20 @@ impl Render for WhichKeyModal {
             .max_w(max_panel_width)
             .elevation_3(cx)
             .overflow_hidden()
-            .child(PendingBindings::new(
-                "which-key-content",
-                self.pending_keys.clone(),
-                self.bindings.clone(),
-                self.scroll_handle.clone(),
-                max_panel_width,
-                max_content_height,
-            ))
+            .child({
+                let pending_bindings = PendingBindings::new(
+                    "which-key-content",
+                    self.pending_keys.clone(),
+                    self.bindings.clone(),
+                    self.scroll_handle.clone(),
+                    max_panel_width,
+                    max_content_height,
+                );
+                match self.header_label.clone() {
+                    Some(header_label) => pending_bindings.header_label(header_label),
+                    None => pending_bindings,
+                }
+            })
     }
 }
 

@@ -187,11 +187,18 @@ impl VimTestContext {
         })
     }
 
+    /// Turns on seekell mode and swaps the vim keymap for the seekell keymap.
     pub fn enable_seekell(&mut self) {
         self.cx.update(|_, cx| {
             SettingsStore::update_global(cx, |store, cx| {
-                store.update_user_settings(cx, |s| s.seekell_mode = Some(true));
+                store.update_user_settings(cx, |s| {
+                    s.vim_mode = Some(false);
+                    s.seekell_mode = Some(true);
+                });
             });
+            cx.clear_key_bindings();
+            Self::init_keybindings(false, cx);
+            cx.bind_keys(crate::load_seekell_keymap_allow_partial_failure(cx).unwrap());
         })
     }
 

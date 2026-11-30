@@ -99,6 +99,8 @@ pub enum EditPredictionProvider {
     Ollama,
     OpenAiCompatibleApi,
     Mercury,
+    /// Shows the first entry of the completions menu as ghost text, using the language servers.
+    LanguageServer,
 }
 
 impl EditPredictionProvider {
@@ -111,6 +113,7 @@ impl EditPredictionProvider {
             EditPredictionProvider::None => None,
             EditPredictionProvider::Ollama => Some("Ollama"),
             EditPredictionProvider::OpenAiCompatibleApi => Some("OpenAI-Compatible API"),
+            EditPredictionProvider::LanguageServer => Some("Language Server"),
         }
     }
 }

@@ -696,7 +696,7 @@ impl Vim {
 
                 // Fixup cursor position after the deletion. Helix keeps the
                 // cursor on the trailing newline, so only clip in Vim modes.
-                editor.set_clip_at_line_ends(!vim.mode.is_helix() && !vim.mode.is_seekell(), cx);
+                editor.set_clip_at_line_ends(!vim.mode.is_helix(), cx);
                 editor.change_selections(Default::default(), window, cx, |s| {
                     s.move_with(&mut |map, selection| {
                         let mut cursor = selection.head().to_point(map);

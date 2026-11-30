@@ -317,6 +317,21 @@ After adding your API key, Codestral will appear in the provider dropdown in the
 }
 ```
 
+### Language Server (first completion as ghost text) {#language-server}
+
+This provider uses no AI model. It asks the language servers for completions while you type a word, and shows the rest of the entry the completions menu would list first as ghost text. Press `tab` to accept it. Combine it with `show_completions_on_input` to keep the menu closed until you open it yourself (`ctrl-space`, or `ctrl-n` in seekell mode). While the menu is open, the ghost text is hidden.
+
+```json [settings]
+{
+  "edit_predictions": {
+    "provider": "language_server"
+  },
+  "show_completions_on_input": false
+}
+```
+
+Ghost text only appears at the end of a word, and only for an entry that continues what you typed with the same casing. For snippets, it stops at the first placeholder. Accepting the ghost text inserts plain text, so extra edits a completion would make when picked from the menu (such as auto-imports) are not applied.
+
 ### Local and self-hosted models
 
 You can use local or self-hosted edit prediction models through Ollama or any server that implements the OpenAI completion API format. This works with Ollama, vLLM, llama.cpp server, LocalAI, and other compatible servers.

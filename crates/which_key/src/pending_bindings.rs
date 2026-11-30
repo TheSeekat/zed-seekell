@@ -123,6 +123,7 @@ pub(crate) struct PendingBindings {
     scroll_handle: ScrollHandle,
     max_width: Pixels,
     max_content_height: Pixels,
+    header_label: SharedString,
 }
 
 impl PendingBindings {
@@ -141,7 +142,14 @@ impl PendingBindings {
             scroll_handle,
             max_width,
             max_content_height,
+            header_label: SharedString::new_static(HEADER_LABEL),
         }
+    }
+
+    /// Replaces the header text shown next to the pending keystrokes.
+    pub(crate) fn header_label(mut self, header_label: SharedString) -> Self {
+        self.header_label = header_label;
+        self
     }
 
     fn keybinding(keystrokes: Rc<[KeybindingKeystroke]>, cx: &App) -> KeyBinding {
@@ -215,7 +223,7 @@ impl RenderOnce for PendingBindings {
             .bindings
             .iter()
             .map(|binding| binding.action_name.clone())
-            .chain([SharedString::from(HEADER_LABEL)])
+            .chain([self.header_label.clone()])
             .map(|text| Self::label_width(text, window, cx))
             .fold(px(0.), Pixels::max);
         // `px_2` on both sides, the `gap_2` between columns, and the panel's 1px borders.
@@ -290,7 +298,7 @@ impl RenderOnce for PendingBindings {
                             )),
                     )
                     .child(
-                        Label::new(HEADER_LABEL)
+                        Label::new(self.header_label)
                             .size(LabelSize::Small)
                             .color(Color::Muted)
                             .single_line()

@@ -197,10 +197,10 @@ impl ThemeColors {
             vim_helix_normal_foreground: system.transparent,
             vim_helix_select_foreground: system.transparent,
             vim_seekell_jump_label_foreground: red().light().step_9(),
-            vim_seekell_normal_background: system.transparent,
-            vim_seekell_select_background: system.transparent,
-            vim_seekell_normal_foreground: system.transparent,
-            vim_seekell_select_foreground: system.transparent,
+            vim_seekell_edit_background: system.transparent,
+            vim_seekell_sub_mode_background: system.transparent,
+            vim_seekell_edit_foreground: system.transparent,
+            vim_seekell_sub_mode_foreground: system.transparent,
         }
     }
 
@@ -356,10 +356,10 @@ impl ThemeColors {
             vim_helix_normal_foreground: system.transparent,
             vim_helix_select_foreground: system.transparent,
             vim_seekell_jump_label_foreground: red().dark().step_9(),
-            vim_seekell_normal_background: system.transparent,
-            vim_seekell_select_background: system.transparent,
-            vim_seekell_normal_foreground: system.transparent,
-            vim_seekell_select_foreground: system.transparent,
+            vim_seekell_edit_background: system.transparent,
+            vim_seekell_sub_mode_background: system.transparent,
+            vim_seekell_edit_foreground: system.transparent,
+            vim_seekell_sub_mode_foreground: system.transparent,
         }
     }
 }

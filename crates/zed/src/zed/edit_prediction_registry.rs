@@ -8,6 +8,7 @@ use gpui::{AnyWindowHandle, App, AppContext as _, Context, Entity, WeakEntity};
 use language::language_settings::{
     EditPredictionPromptFormat, EditPredictionProvider, all_language_settings,
 };
+use language_server_edit_prediction::LanguageServerEditPredictionDelegate;
 
 use settings::SettingsStore;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -151,6 +152,9 @@ fn edit_prediction_provider_config_for_settings(cx: &App) -> Option<EditPredicti
         EditPredictionProvider::Mercury => Some(EditPredictionProviderConfig::Zed(
             EditPredictionModel::Mercury,
         )),
+        EditPredictionProvider::LanguageServer => {
+            Some(EditPredictionProviderConfig::LanguageServer)
+        }
     }
 }
 
@@ -158,6 +162,7 @@ fn edit_prediction_provider_config_for_settings(cx: &App) -> Option<EditPredicti
 enum EditPredictionProviderConfig {
     Copilot,
     Codestral,
+    LanguageServer,
     Zed(EditPredictionModel),
 }
 
@@ -166,6 +171,7 @@ impl EditPredictionProviderConfig {
         match self {
             EditPredictionProviderConfig::Copilot => "Copilot",
             EditPredictionProviderConfig::Codestral => "Codestral",
+            EditPredictionProviderConfig::LanguageServer => "Language Server",
             EditPredictionProviderConfig::Zed(model) => match model {
                 EditPredictionModel::Zeta => "Zeta",
                 EditPredictionModel::Fim { .. } => "FIM",
@@ -249,6 +255,14 @@ fn assign_edit_prediction_provider(
         Some(EditPredictionProviderConfig::Codestral) => {
             let http_client = client.http_client();
             let provider = cx.new(|_| CodestralEditPredictionDelegate::new(http_client));
+            editor.set_edit_prediction_provider(Some(provider), trigger, window, cx);
+        }
+        Some(EditPredictionProviderConfig::LanguageServer) => {
+            let Some(project) = editor.project() else {
+                return;
+            };
+            let project = project.downgrade();
+            let provider = cx.new(|_| LanguageServerEditPredictionDelegate::new(project));
             editor.set_edit_prediction_provider(Some(provider), trigger, window, cx);
         }
         Some(EditPredictionProviderConfig::Zed(model)) => {

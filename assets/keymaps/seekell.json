@@ -1,0 +1,152 @@
+// Seekell keymap. Loaded instead of vim.json when "seekell_mode" is on, on top of Zed's
+// default keymap, so every key not bound here keeps its normal Zed behaviour.
+//
+// Edit mode (`vim_mode == seekell_edit`) is the base mode. The prefix keys enter one-shot
+// sub-modes: the next command runs and you are back in edit mode. Escape cancels.
+//
+// Ported from keybindings.org. All bindings are provisional.
+[
+  {
+    "context": "Editor && vim_mode == seekell_edit",
+    "bindings": {
+      // Movement. Left / right extend (or shrink) a soft selection instead.
+      "ctrl-h": "vim::SeekellLeft",
+      "ctrl-j": "editor::MoveDown",
+      "ctrl-k": "editor::MoveUp",
+      "ctrl-l": "vim::SeekellRight",
+      "left": "vim::SeekellLeft",
+      "right": "vim::SeekellRight",
+
+      // Selecting. These selections are soft: the next command removes them (typing
+      // just deselects), except for left / right, copy, cut, delete and the command palette.
+      "ctrl-w": "vim::SeekellSelectNextWord",
+      "ctrl-b": "vim::SeekellSelectPreviousWord",
+      "ctrl-alt-w": "vim::SeekellSelectNextBigWord",
+      "ctrl-alt-b": "vim::SeekellSelectPreviousBigWord",
+      "alt-l": "vim::SeekellSelectLine",
+      "ctrl-e": "vim::SeekellSelectToLineEnd",
+      "ctrl-a": "vim::SeekellSelectToLineStart",
+
+      // Selection and marks
+      "ctrl-;": "vim::SeekellCollapseSelection",
+      "alt-;": "editor::SwapSelectionEnds",
+      "ctrl-%": "editor::SelectAll",
+
+      // Clipboard / undo. ctrl-d cuts to the clipboard, ctrl-alt-d deletes without it.
+      "ctrl-y": "editor::Copy",
+      "ctrl-d": "editor::Cut",
+      "ctrl-alt-d": "vim::SeekellDelete",
+      "ctrl-p": "editor::Paste",
+      "ctrl-u": "editor::Undo",
+      "alt-u": "editor::Redo",
+
+      // Editing
+      "ctrl-backspace": "editor::Delete",
+      "ctrl->": "editor::Indent",
+      "ctrl-<": "editor::Outdent",
+
+      // Search
+      "ctrl-/": "buffer_search::Deploy",
+      "ctrl-?": "buffer_search::Deploy",
+
+      // Multiple cursors
+      "ctrl-c": "editor::AddSelectionBelow",
+      "alt-c": "editor::AddSelectionAbove",
+      "ctrl-,": "editor::Cancel",
+
+      // Completion
+      "ctrl-n": "editor::ShowCompletions",
+      "ctrl-tab": "editor::ShowCompletions",
+
+      // Sub-modes
+      "ctrl-g": "vim::SwitchToSeekellGotoMode",
+      "ctrl-o": "vim::SwitchToSeekellWindowMode",
+      "ctrl-x": "vim::SwitchToSeekellCommandMode"
+    }
+  },
+  {
+    "context": "Editor && vim_mode == seekell_edit && showing_completions",
+    "bindings": {
+      "ctrl-n": "editor::ContextMenuNext",
+      "ctrl-tab": "editor::ContextMenuPrevious",
+      "ctrl-p": "editor::ContextMenuPrevious"
+    }
+  },
+  {
+    // ctrl-/ and ctrl-? step through matches once the search bar is open (like isearch).
+    "context": "BufferSearchBar",
+    "bindings": {
+      "ctrl-/": "search::SelectNextMatch",
+      "ctrl-?": "search::SelectPreviousMatch"
+    }
+  },
+  {
+    // Goto sub-mode (ctrl-g)
+    "context": "Editor && vim_mode == seekell_goto",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+      "s": "editor::MoveToBeginning",
+      "e": "editor::MoveToEnd",
+      "g": "go_to_line::Toggle",
+      "w": "vim::SeekellJumpToWord",
+      "ctrl-c": "editor::ToggleComments"
+    }
+  },
+  {
+    // Window / pane / buffer sub-mode (ctrl-o)
+    "context": "Editor && vim_mode == seekell_window",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+      "w": "workspace::ActivateNextPane",
+      "q": "pane::JoinIntoNext",
+      "o": "pane::JoinAll",
+      "v": "pane::SplitRight",
+      "s": "pane::SplitDown",
+      "h": "workspace::ActivatePaneLeft",
+      "j": "workspace::ActivatePaneDown",
+      "k": "workspace::ActivatePaneUp",
+      "l": "workspace::ActivatePaneRight",
+      "b": "tab_switcher::ToggleAll",
+      "[": "pane::ActivatePreviousItem",
+      "]": "pane::ActivateNextItem"
+    }
+  },
+  {
+    // Window commands in terminals (including agent terminal threads). Terminals have no
+    // seekell modes, so these are ctrl-o chords with the same keys as the window sub-mode.
+    // A lone ctrl-o still reaches the terminal program after the chord timeout (~1 s), or
+    // together with the next key if that key isn't one of these.
+    "context": "Terminal",
+    "bindings": {
+      "ctrl-o w": "workspace::ActivateNextPane",
+      "ctrl-o q": "pane::JoinIntoNext",
+      "ctrl-o o": "pane::JoinAll",
+      "ctrl-o v": "pane::SplitRight",
+      "ctrl-o s": "pane::SplitDown",
+      "ctrl-o h": "workspace::ActivatePaneLeft",
+      "ctrl-o j": "workspace::ActivatePaneDown",
+      "ctrl-o k": "workspace::ActivatePaneUp",
+      "ctrl-o l": "workspace::ActivatePaneRight",
+      "ctrl-o b": "tab_switcher::ToggleAll",
+      "ctrl-o [": "pane::ActivatePreviousItem",
+      "ctrl-o ]": "pane::ActivateNextItem"
+    }
+  },
+  {
+    // Command sub-mode (ctrl-x). AI commands go here later.
+    "context": "Editor && vim_mode == seekell_command",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+      "ctrl-s": "workspace::Save",
+      "ctrl-f": "file_finder::Toggle",
+      "ctrl-c": "zed::Quit"
+    }
+  },
+  {
+    // Waiting for a jump label (goto mode, w). Escape cancels the jump.
+    "context": "Editor && seekell_mode && vim_mode == waiting",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode"
+    }
+  }
+]

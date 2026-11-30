@@ -2378,9 +2378,13 @@ pub fn load_default_keymap(cx: &mut App) {
         ));
     }
 
-    if VimModeSetting::get_global(cx).0
+    if vim_mode_setting::SeekellModeSetting::get_global(cx).0 {
+        cx.bind_keys(filter_disabled_ai_bindings(
+            vim::load_seekell_keymap(cx).unwrap(),
+            cx,
+        ));
+    } else if VimModeSetting::get_global(cx).0
         || vim_mode_setting::HelixModeSetting::get_global(cx).0
-        || vim_mode_setting::SeekellModeSetting::get_global(cx).0
     {
         cx.bind_keys(filter_disabled_ai_bindings(
             KeymapFile::load_asset(VIM_KEYMAP_PATH, Some(KeybindSource::Vim), cx).unwrap(),
@@ -6889,6 +6893,48 @@ mod tests {
             shown_notifications, 0,
             "fixing the global tasks file should dismiss the notification"
         );
+    }
+
+    /// Every action named in `seekell.json` must exist: the app loads it strictly.
+    #[gpui::test]
+    fn test_seekell_keymap_loads(cx: &mut TestAppContext) {
+        init_keymap_test(cx);
+        cx.update(|cx| {
+            let bindings = vim::load_seekell_keymap(cx).unwrap();
+            assert!(!bindings.is_empty());
+        });
+    }
+
+    /// In terminals, seekell's window commands are `ctrl-o` chords.
+    #[gpui::test]
+    fn test_seekell_terminal_window_chords(cx: &mut TestAppContext) {
+        init_keymap_test(cx);
+        cx.update(|cx| {
+            let mut bindings = settings::KeymapFile::load_asset_allow_partial_failure(
+                "keymaps/default-macos.json",
+                cx,
+            )
+            .unwrap();
+            for binding in &mut bindings {
+                binding.set_meta(settings::KeybindSource::Default.meta());
+            }
+            bindings.extend(vim::load_seekell_keymap(cx).unwrap());
+            let keymap = gpui::Keymap::new(bindings);
+            let context = gpui::KeyContext::parse("Workspace Terminal").unwrap();
+            let parse = |keystroke| {
+                gpui::Keystroke::parse_with_os(keystroke, cx.platform_info().os).unwrap()
+            };
+
+            let (_, pending) = keymap.bindings_for_input(&[parse("ctrl-o")], &[context.clone()]);
+            assert!(pending, "ctrl-o should wait for the window key");
+
+            let (bindings, _) =
+                keymap.bindings_for_input(&[parse("ctrl-o"), parse("h")], &[context]);
+            assert_eq!(
+                bindings.first().map(|binding| binding.action().name()),
+                Some("workspace::ActivatePaneLeft")
+            );
+        });
     }
 
     #[gpui::test]
