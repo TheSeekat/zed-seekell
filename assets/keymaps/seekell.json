@@ -1,13 +1,18 @@
 // Seekell keymap. Loaded instead of vim.json when "seekell_mode" is on, on top of Zed's
 // default keymap, so every key not bound here keeps its normal Zed behaviour.
 //
-// Edit mode (`vim_mode == seekell_edit`) is the base mode. The prefix keys enter one-shot
-// sub-modes: the next command runs and you are back in edit mode. Escape cancels.
+// Two base modes: edit mode (`vim_mode == seekell_edit`, where every editor starts) types;
+// review mode (`vim_mode == seekell_review`, ctrl-r) works on larger parts of the file with
+// plain-key commands and never types. The Ctrl chords below work in both; review mode
+// overrides the ones that start typing so they also switch to edit mode. The prefix keys enter sub-modes that stay
+// open while Ctrl is held: Ctrl chords run the sub-mode's keys without Ctrl (`ctrl-o ctrl-l
+// ctrl-l`), and releasing Ctrl returns to the base mode. (Entered without Ctrl, from the
+// command palette, a sub-mode runs one plain key.) Escape always returns to edit mode.
 //
 // Ported from keybindings.org. All bindings are provisional.
 [
   {
-    "context": "Editor && vim_mode == seekell_edit",
+    "context": "Editor && (vim_mode == seekell_edit || vim_mode == seekell_review)",
     "bindings": {
       // Movement. Left / right extend (or shrink) a soft selection instead.
       "ctrl-h": "vim::SeekellLeft",
@@ -26,6 +31,9 @@
       "alt-l": "vim::SeekellSelectLine",
       "ctrl-e": "vim::SeekellSelectToLineEnd",
       "ctrl-a": "vim::SeekellSelectToLineStart",
+      // Expand region: grow the selection to the enclosing syntax node, or shrink it back.
+      "alt-k": "editor::SelectLargerSyntaxNode",
+      "alt-j": "editor::SelectSmallerSyntaxNode",
 
       // Selection and marks
       "ctrl-;": "vim::SeekellCollapseSelection",
@@ -52,16 +60,106 @@
       // Multiple cursors
       "ctrl-c": "editor::AddSelectionBelow",
       "alt-c": "editor::AddSelectionAbove",
-      "ctrl-,": "editor::Cancel",
+      "ctrl-,": "vim::SeekellKeepNewestSelection",
+      // Occurrences of the selection (or the word at the cursor).
+      "alt-n": ["editor::SelectNext", { "replace_newest": false }],
+      "alt-p": ["editor::SelectPrevious", { "replace_newest": false }],
+      "ctrl-alt-n": "editor::SelectAllMatches",
+      // Select inside the selection: type a regex, enter selects every match.
+      "ctrl-s": "vim::SeekellSelectInSelection",
 
       // Completion
       "ctrl-n": "editor::ShowCompletions",
       "ctrl-tab": "editor::ShowCompletions",
 
-      // Sub-modes
+      // Modes
+      "ctrl-r": "vim::SwitchToSeekellReviewMode",
       "ctrl-g": "vim::SwitchToSeekellGotoMode",
       "ctrl-o": "vim::SwitchToSeekellWindowMode",
-      "ctrl-x": "vim::SwitchToSeekellCommandMode"
+      "ctrl-x": "vim::SwitchToSeekellCommandMode",
+      "ctrl-t": "vim::SwitchToSeekellTransformMode"
+    }
+  },
+  {
+    // Review mode: commands on plain keys, nothing is typed.
+    "context": "Editor && vim_mode == seekell_review",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+      "i": "vim::SwitchToSeekellEditMode",
+
+      // Movement. Shift extends the selection instead (a soft selection).
+      "h": "editor::MoveLeft",
+      "j": "editor::MoveDown",
+      "k": "editor::MoveUp",
+      "l": "editor::MoveRight",
+      "shift-h": "editor::SelectLeft",
+      "shift-j": "editor::SelectDown",
+      "shift-k": "editor::SelectUp",
+      "shift-l": "editor::SelectRight",
+
+      // Structure: expand / shrink to the enclosing syntax node, next / previous sibling
+      // node (selected), start / end of the enclosing node.
+      "+": "editor::SelectLargerSyntaxNode",
+      "-": "editor::SelectSmallerSyntaxNode",
+      "]": "editor::SelectNextSyntaxNode",
+      "[": "editor::SelectPreviousSyntaxNode",
+      "(": "editor::MoveToStartOfLargerSyntaxNode",
+      ")": "editor::MoveToEndOfLargerSyntaxNode",
+
+      // Selecting (soft, like their Ctrl versions in edit mode)
+      "w": "vim::SeekellSelectNextWord",
+      "b": "vim::SeekellSelectPreviousWord",
+      "x": "vim::SeekellSelectLine",
+      "e": "vim::SeekellSelectToLineEnd",
+      "a": "vim::SeekellSelectToLineStart",
+
+      // Start typing: these switch to edit mode (ctrl-r comes back). ctrl-h / ctrl-l type
+      // before / after the block cursor (or the selection); ctrl-j / ctrl-k move first.
+      "ctrl-h": "vim::SeekellEditBefore",
+      "ctrl-l": "vim::SeekellEditAfter",
+      "ctrl-j": ["action::Sequence", ["editor::MoveDown", "vim::SwitchToSeekellEditMode"]],
+      "ctrl-k": ["action::Sequence", ["editor::MoveUp", "vim::SwitchToSeekellEditMode"]],
+      "o": ["action::Sequence", ["editor::NewlineBelow", "vim::SwitchToSeekellEditMode"]],
+      "shift-o": ["action::Sequence", ["editor::NewlineAbove", "vim::SwitchToSeekellEditMode"]],
+      "shift-a": ["action::Sequence", ["editor::MoveToEndOfLine", "vim::SwitchToSeekellEditMode"]],
+      "shift-i": [
+        "action::Sequence",
+        [["editor::MoveToBeginningOfLine", { "stop_at_indent": true }], "vim::SwitchToSeekellEditMode"]
+      ],
+      // Edit-mode chords that change text also switch to edit mode.
+      "ctrl-d": ["action::Sequence", ["editor::Cut", "vim::SwitchToSeekellEditMode"]],
+      "ctrl-alt-d": ["action::Sequence", ["vim::SeekellDelete", "vim::SwitchToSeekellEditMode"]],
+      "ctrl-p": ["action::Sequence", ["editor::Paste", "vim::SwitchToSeekellEditMode"]],
+      "ctrl-backspace": ["action::Sequence", ["editor::Delete", "vim::SwitchToSeekellEditMode"]],
+      "ctrl-n": ["action::Sequence", ["editor::ShowCompletions", "vim::SwitchToSeekellEditMode"]],
+
+      // Line edits. These act on every selected line.
+      "alt-k": "editor::MoveLineUp",
+      "alt-j": "editor::MoveLineDown",
+      "d": "editor::DuplicateLineDown",
+      "shift-d": "editor::DeleteLine",
+      "m": "editor::JoinLines",
+      "#": "editor::ToggleComments",
+      ">": "editor::Indent",
+      "<": "editor::Outdent",
+      "=": "editor::Format",
+
+      // Clipboard / undo
+      "y": "editor::Copy",
+      "p": "editor::Paste",
+      "u": "editor::Undo",
+      "shift-u": "editor::Redo",
+
+      "/": "buffer_search::Deploy",
+      // Replay the keyboard macro (record it with ctrl-x q).
+      "@": "vim::SeekellReplayMacro",
+
+      // Keys that would edit the text.
+      "enter": null,
+      "backspace": null,
+      "delete": null,
+      "tab": null,
+      "shift-tab": null
     }
   },
   {
@@ -81,6 +179,14 @@
     }
   },
   {
+    // After ctrl-s (select inside the selection), enter selects every match. Otherwise it
+    // goes to the next match, as usual.
+    "context": "BufferSearchBar && !in_replace",
+    "bindings": {
+      "enter": "vim::SeekellSearchSubmit"
+    }
+  },
+  {
     // Goto sub-mode (ctrl-g)
     "context": "Editor && vim_mode == seekell_goto",
     "bindings": {
@@ -88,8 +194,30 @@
       "s": "editor::MoveToBeginning",
       "e": "editor::MoveToEnd",
       "g": "go_to_line::Toggle",
+      "ctrl-c": "editor::ToggleComments",
+
+      // Jump labels: select a word, or select from the cursor to a word.
       "w": "vim::SeekellJumpToWord",
-      "ctrl-c": "editor::ToggleComments"
+      "v": "vim::SeekellJumpSelect",
+
+      // Language server
+      "d": "editor::GoToDefinition",
+      "r": "editor::FindAllReferences",
+      "t": "editor::GoToTypeDefinition",
+      "i": "editor::GoToImplementation",
+      "o": "outline::Toggle",
+      "y": "project_symbols::Toggle",
+
+      // Next / previous diagnostic and git change
+      "n": "editor::GoToDiagnostic",
+      "p": "editor::GoToPreviousDiagnostic",
+      "]": "editor::GoToHunk",
+      "[": "editor::GoToPreviousHunk",
+
+      // Matching bracket, and back / forward through the jump history
+      "m": "editor::MoveToEnclosingBracket",
+      "b": "pane::GoBack",
+      "f": "pane::GoForward"
     }
   },
   {
@@ -108,7 +236,16 @@
       "l": "workspace::ActivatePaneRight",
       "b": "tab_switcher::ToggleAll",
       "[": "pane::ActivatePreviousItem",
-      "]": "pane::ActivateNextItem"
+      "]": "pane::ActivateNextItem",
+      "c": "pane::CloseActiveItem",
+      "z": "workspace::ToggleZoom",
+      "e": "workspace::ToggleLeftDock",
+      "t": "workspace::ToggleBottomDock",
+      "a": "workspace::ToggleRightDock",
+      ">": "vim::ResizePaneRight",
+      "<": "vim::ResizePaneLeft",
+      "+": "vim::ResizePaneUp",
+      "-": "vim::ResizePaneDown"
     }
   },
   {
@@ -129,17 +266,61 @@
       "ctrl-o l": "workspace::ActivatePaneRight",
       "ctrl-o b": "tab_switcher::ToggleAll",
       "ctrl-o [": "pane::ActivatePreviousItem",
-      "ctrl-o ]": "pane::ActivateNextItem"
+      "ctrl-o ]": "pane::ActivateNextItem",
+      "ctrl-o c": "pane::CloseActiveItem",
+      "ctrl-o z": "workspace::ToggleZoom",
+      "ctrl-o e": "workspace::ToggleLeftDock",
+      "ctrl-o t": "workspace::ToggleBottomDock",
+      "ctrl-o a": "workspace::ToggleRightDock",
+      "ctrl-o >": "vim::ResizePaneRight",
+      "ctrl-o <": "vim::ResizePaneLeft",
+      "ctrl-o +": "vim::ResizePaneUp",
+      "ctrl-o -": "vim::ResizePaneDown"
     }
   },
   {
-    // Command sub-mode (ctrl-x). AI commands go here later.
+    // Command sub-mode (ctrl-x)
     "context": "Editor && vim_mode == seekell_command",
     "bindings": {
       "escape": "vim::SwitchToSeekellEditMode",
       "ctrl-s": "workspace::Save",
       "ctrl-f": "file_finder::Toggle",
-      "ctrl-c": "zed::Quit"
+      "ctrl-c": "zed::Quit",
+
+      // Language server
+      "r": "editor::Rename",
+      "a": "editor::ToggleCodeActions",
+      "h": "editor::Hover",
+      "=": "editor::Format",
+
+      // AI: inline assist on the selection
+      "i": "assistant::InlineAssist",
+
+      // Keyboard macro: q starts / stops recording, e replays it.
+      "q": "vim::SeekellToggleMacroRecording",
+      "e": "vim::SeekellReplayMacro"
+    }
+  },
+  {
+    // Transform sub-mode (ctrl-t): acts on the selection, or the word / line at the cursor.
+    "context": "Editor && vim_mode == seekell_transform",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+      // Case
+      "u": "editor::ConvertToUpperCase",
+      "l": "editor::ConvertToLowerCase",
+      "t": "editor::ConvertToTitleCase",
+      "e": "editor::ConvertToSentenceCase",
+      "~": "editor::ConvertToOppositeCase",
+      "s": "editor::ConvertToSnakeCase",
+      "k": "editor::ConvertToKebabCase",
+      "c": "editor::ConvertToLowerCamelCase",
+      "p": "editor::ConvertToUpperCamelCase",
+      // Lines
+      "o": "editor::SortLinesCaseSensitive",
+      "r": "editor::ReverseLines",
+      "d": "editor::UniqueLinesCaseSensitive",
+      "w": "editor::Rewrap"
     }
   },
   {

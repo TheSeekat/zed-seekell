@@ -111,10 +111,13 @@ impl Render for ModeIndicator {
             crate::state::Mode::VisualBlock => colors.vim_visual_block_foreground,
             crate::state::Mode::HelixNormal => colors.vim_helix_normal_foreground,
             crate::state::Mode::HelixSelect => colors.vim_helix_select_foreground,
-            crate::state::Mode::SeekellEdit => colors.vim_seekell_edit_foreground,
+            crate::state::Mode::SeekellEdit | crate::state::Mode::SeekellReview => {
+                colors.vim_seekell_edit_foreground
+            }
             crate::state::Mode::SeekellGoto
             | crate::state::Mode::SeekellWindow
-            | crate::state::Mode::SeekellCommand => colors.vim_seekell_sub_mode_foreground,
+            | crate::state::Mode::SeekellCommand
+            | crate::state::Mode::SeekellTransform => colors.vim_seekell_sub_mode_foreground,
         };
         let bg_color = match mode {
             crate::state::Mode::Normal => colors.vim_normal_background,
@@ -125,10 +128,13 @@ impl Render for ModeIndicator {
             crate::state::Mode::VisualBlock => colors.vim_visual_block_background,
             crate::state::Mode::HelixNormal => colors.vim_helix_normal_background,
             crate::state::Mode::HelixSelect => colors.vim_helix_select_background,
-            crate::state::Mode::SeekellEdit => colors.vim_seekell_edit_background,
+            crate::state::Mode::SeekellEdit | crate::state::Mode::SeekellReview => {
+                colors.vim_seekell_edit_background
+            }
             crate::state::Mode::SeekellGoto
             | crate::state::Mode::SeekellWindow
-            | crate::state::Mode::SeekellCommand => colors.vim_seekell_sub_mode_background,
+            | crate::state::Mode::SeekellCommand
+            | crate::state::Mode::SeekellTransform => colors.vim_seekell_sub_mode_background,
         };
 
         let (label, mode): (SharedString, Option<SharedString>) = if let Some(label) = status_label

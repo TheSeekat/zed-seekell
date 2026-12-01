@@ -566,7 +566,14 @@ impl Vim {
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock | Mode::HelixSelect => {
                 self.visual_object(object, count, window, cx)
             }
-            Mode::Insert | Mode::Replace | Mode::SeekellEdit | Mode::SeekellGoto | Mode::SeekellWindow | Mode::SeekellCommand => {
+            Mode::Insert
+            | Mode::Replace
+            | Mode::SeekellEdit
+            | Mode::SeekellReview
+            | Mode::SeekellGoto
+            | Mode::SeekellWindow
+            | Mode::SeekellCommand
+            | Mode::SeekellTransform => {
                 // Shouldn't execute a text object in insert mode. Ignoring
             }
         }
