@@ -1489,11 +1489,7 @@ impl Vim {
                 cursor_shape.visual
             }
             Mode::SeekellEdit => CursorShape::Bar,
-            Mode::SeekellReview => CursorShape::Block,
-            Mode::SeekellGoto
-            | Mode::SeekellWindow
-            | Mode::SeekellCommand
-            | Mode::SeekellTransform => CursorShape::Hollow,
+            Mode::SeekellMeta => CursorShape::Block,
             Mode::Insert => match cursor_shape.insert {
                 InsertModeCursorShape::Explicit(shape) => shape,
                 InsertModeCursorShape::Inherit => {
@@ -1518,6 +1514,10 @@ impl Vim {
     }
 
     pub fn editor_input_enabled(&self) -> bool {
+        // An open seekell menu runs commands; nothing is typed.
+        if self.seekell_menu_name().is_some() {
+            return false;
+        }
         match self.mode {
             Mode::Insert | Mode::SeekellEdit => {
                 if let Some(operator) = self.operator_stack.last() {
@@ -1533,11 +1533,7 @@ impl Vim {
             | Mode::VisualLine
             | Mode::VisualBlock
             | Mode::HelixSelect
-            | Mode::SeekellReview
-            | Mode::SeekellGoto
-            | Mode::SeekellWindow
-            | Mode::SeekellCommand
-            | Mode::SeekellTransform => false,
+            | Mode::SeekellMeta => false,
         }
     }
 
@@ -1555,11 +1551,7 @@ impl Vim {
             | Mode::HelixNormal
             | Mode::HelixSelect
             | Mode::SeekellEdit
-            | Mode::SeekellReview
-            | Mode::SeekellGoto
-            | Mode::SeekellWindow
-            | Mode::SeekellCommand
-            | Mode::SeekellTransform => false,
+            | Mode::SeekellMeta => false,
             Mode::Normal => true,
         }
     }
@@ -1573,11 +1565,7 @@ impl Vim {
             Mode::HelixNormal => "helix_normal",
             Mode::HelixSelect => "helix_select",
             Mode::SeekellEdit => "seekell_edit",
-            Mode::SeekellReview => "seekell_review",
-            Mode::SeekellGoto => "seekell_goto",
-            Mode::SeekellWindow => "seekell_window",
-            Mode::SeekellCommand => "seekell_command",
-            Mode::SeekellTransform => "seekell_transform",
+            Mode::SeekellMeta => "seekell_meta",
         }
         .to_string();
 
@@ -1635,10 +1623,12 @@ impl Vim {
         }
         if self.mode.is_seekell() {
             context.add("seekell_mode");
-        }
-        // Shows the which-key popup for the sub-mode (not while a jump label is pending).
-        if self.mode.is_seekell_sub_mode() && self.operator_stack.is_empty() {
-            context.add("seekell_sub_mode");
+            // The open menu's keys (not while a jump label is pending).
+            if let Some(menu) = self.seekell_menu_name()
+                && self.operator_stack.is_empty()
+            {
+                context.set("seekell_menu", menu);
+            }
         }
         context.set("vim_mode", mode);
         context.set("vim_operator", operator_id);
@@ -2118,11 +2108,7 @@ impl Vim {
             | Mode::Replace
             | Mode::HelixNormal
             | Mode::SeekellEdit
-            | Mode::SeekellReview
-            | Mode::SeekellGoto
-            | Mode::SeekellWindow
-            | Mode::SeekellCommand
-            | Mode::SeekellTransform => {}
+            | Mode::SeekellMeta => {}
         }
     }
 

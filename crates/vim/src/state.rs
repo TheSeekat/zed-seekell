@@ -53,16 +53,8 @@ pub enum Mode {
     HelixSelect,
     /// Seekell's base mode: typing inserts text, chords run commands.
     SeekellEdit,
-    /// Seekell's starting mode: plain keys run commands, nothing is typed.
-    SeekellReview,
-    /// Seekell goto sub-mode (entered with a prefix key).
-    SeekellGoto,
-    /// Seekell window / pane / buffer sub-mode.
-    SeekellWindow,
-    /// Seekell command sub-mode (files, quit, and later AI commands).
-    SeekellCommand,
-    /// Seekell transform sub-mode (case conversion, sorting lines…).
-    SeekellTransform,
+    /// Seekell's command mode: plain keys run commands, nothing is typed.
+    SeekellMeta,
 }
 
 impl Display for Mode {
@@ -77,11 +69,7 @@ impl Display for Mode {
             Mode::HelixNormal => write!(f, "NORMAL"),
             Mode::HelixSelect => write!(f, "SELECT"),
             Mode::SeekellEdit => write!(f, "EDIT"),
-            Mode::SeekellReview => write!(f, "REVIEW"),
-            Mode::SeekellGoto => write!(f, "GOTO"),
-            Mode::SeekellWindow => write!(f, "WINDOW"),
-            Mode::SeekellCommand => write!(f, "COMMAND"),
-            Mode::SeekellTransform => write!(f, "TRANSFORM"),
+            Mode::SeekellMeta => write!(f, "META"),
         }
     }
 }
@@ -95,11 +83,7 @@ impl Mode {
             | Self::Replace
             | Self::HelixNormal
             | Self::SeekellEdit
-            | Self::SeekellReview
-            | Self::SeekellGoto
-            | Self::SeekellWindow
-            | Self::SeekellCommand
-            | Self::SeekellTransform => false,
+            | Self::SeekellMeta => false,
         }
     }
 
@@ -108,28 +92,7 @@ impl Mode {
     }
 
     pub fn is_seekell(&self) -> bool {
-        matches!(
-            self,
-            Self::SeekellEdit
-                | Self::SeekellReview
-                | Self::SeekellGoto
-                | Self::SeekellWindow
-                | Self::SeekellCommand
-                | Self::SeekellTransform
-        )
-    }
-
-    /// The seekell modes that last until you leave them: edit and review.
-    pub fn is_seekell_base_mode(&self) -> bool {
-        matches!(self, Self::SeekellEdit | Self::SeekellReview)
-    }
-
-    /// Seekell sub-modes are entered from a base mode with a prefix key and return to it.
-    pub fn is_seekell_sub_mode(&self) -> bool {
-        matches!(
-            self,
-            Self::SeekellGoto | Self::SeekellWindow | Self::SeekellCommand | Self::SeekellTransform
-        )
+        matches!(self, Self::SeekellEdit | Self::SeekellMeta)
     }
 
     /// `HelixNormal` qualifies because its cursor is itself a one-character selection.

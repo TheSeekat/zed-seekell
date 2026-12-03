@@ -1,18 +1,27 @@
 // Seekell keymap. Loaded instead of vim.json when "seekell_mode" is on, on top of Zed's
 // default keymap, so every key not bound here keeps its normal Zed behaviour.
 //
-// Two base modes: edit mode (`vim_mode == seekell_edit`, where every editor starts) types;
-// review mode (`vim_mode == seekell_review`, ctrl-r) works on larger parts of the file with
-// plain-key commands and never types. The Ctrl chords below work in both; review mode
-// overrides the ones that start typing so they also switch to edit mode. The prefix keys enter sub-modes that stay
-// open while Ctrl is held: Ctrl chords run the sub-mode's keys without Ctrl (`ctrl-o ctrl-l
-// ctrl-l`), and releasing Ctrl returns to the base mode. (Entered without Ctrl, from the
-// command palette, a sub-mode runs one plain key.) Escape always returns to edit mode.
+// Two modes: edit mode (`vim_mode == seekell_edit`, where every editor starts) types; META
+// mode (`vim_mode == seekell_meta`, ctrl-r) works on larger parts of the file with plain-key
+// commands and never types. The Ctrl chords below work in both; META mode overrides the ones
+// that start typing so they also switch to edit mode. Escape always returns to edit mode.
+//
+// Menus: a prefix opens a menu (key context `seekell_menu == goto` / `window` / `command` /
+// `transform`), whose keys run commands. The Ctrl prefixes work in both modes: ctrl-g goto,
+// ctrl-o window, ctrl-x command, ctrl-t transform. A Ctrl menu stays open while Ctrl is
+// held, and Ctrl chords run its keys without Ctrl (`ctrl-o ctrl-l ctrl-l`); releasing Ctrl
+// closes it and goes to edit mode (META mode after a goto jump).
+//
+// Besides ctrl-r, commands that look over or restructure the code switch to META mode on
+// their own (goto jumps, alt-k, adding cursors, search enter), like typing commands
+// switch to edit mode. In META mode the plain prefixes g / o / x / t open the
+// same menus for one command, and you stay in META mode. In a menu, keys it doesn't bind
+// are swallowed and close it.
 //
 // Ported from keybindings.org. All bindings are provisional.
 [
   {
-    "context": "Editor && (vim_mode == seekell_edit || vim_mode == seekell_review)",
+    "context": "Editor && (vim_mode == seekell_edit || vim_mode == seekell_meta) && !seekell_menu",
     "bindings": {
       // Movement. Left / right extend (or shrink) a soft selection instead.
       "ctrl-h": "vim::SeekellLeft",
@@ -28,9 +37,13 @@
       "ctrl-b": "vim::SeekellSelectPreviousWord",
       "ctrl-alt-w": "vim::SeekellSelectNextBigWord",
       "ctrl-alt-b": "vim::SeekellSelectPreviousBigWord",
-      "alt-l": "vim::SeekellSelectLine",
       "ctrl-e": "vim::SeekellSelectToLineEnd",
       "ctrl-a": "vim::SeekellSelectToLineStart",
+      // Extend the selection by a character / line (soft), like shift-h/j/k/l in META mode.
+      "ctrl-shift-h": "editor::SelectLeft",
+      "ctrl-shift-j": "editor::SelectDown",
+      "ctrl-shift-k": "editor::SelectUp",
+      "ctrl-shift-l": "editor::SelectRight",
       // Expand region: grow the selection to the enclosing syntax node, or shrink it back.
       "alt-k": "editor::SelectLargerSyntaxNode",
       "alt-j": "editor::SelectSmallerSyntaxNode",
@@ -57,7 +70,7 @@
       "ctrl-/": "buffer_search::Deploy",
       "ctrl-?": "buffer_search::Deploy",
 
-      // Multiple cursors
+      // Multiple cursors.
       "ctrl-c": "editor::AddSelectionBelow",
       "alt-c": "editor::AddSelectionAbove",
       "ctrl-,": "vim::SeekellKeepNewestSelection",
@@ -73,16 +86,18 @@
       "ctrl-tab": "editor::ShowCompletions",
 
       // Modes
-      "ctrl-r": "vim::SwitchToSeekellReviewMode",
-      "ctrl-g": "vim::SwitchToSeekellGotoMode",
-      "ctrl-o": "vim::SwitchToSeekellWindowMode",
-      "ctrl-x": "vim::SwitchToSeekellCommandMode",
-      "ctrl-t": "vim::SwitchToSeekellTransformMode"
+      "ctrl-r": "vim::SwitchToSeekellMetaMode",
+
+      // Menus (below). Held Ctrl keeps them open; releasing it goes to edit mode.
+      "ctrl-g": "vim::SeekellGotoMenu",
+      "ctrl-o": "vim::SeekellWindowMenu",
+      "ctrl-x": "vim::SeekellCommandMenu",
+      "ctrl-t": "vim::SeekellTransformMenu"
     }
   },
   {
-    // Review mode: commands on plain keys, nothing is typed.
-    "context": "Editor && vim_mode == seekell_review",
+    // META mode: commands on plain keys, nothing is typed.
+    "context": "Editor && vim_mode == seekell_meta && !seekell_menu",
     "bindings": {
       "escape": "vim::SwitchToSeekellEditMode",
       "i": "vim::SwitchToSeekellEditMode",
@@ -109,7 +124,6 @@
       // Selecting (soft, like their Ctrl versions in edit mode)
       "w": "vim::SeekellSelectNextWord",
       "b": "vim::SeekellSelectPreviousWord",
-      "x": "vim::SeekellSelectLine",
       "e": "vim::SeekellSelectToLineEnd",
       "a": "vim::SeekellSelectToLineStart",
 
@@ -119,8 +133,10 @@
       "ctrl-l": "vim::SeekellEditAfter",
       "ctrl-j": ["action::Sequence", ["editor::MoveDown", "vim::SwitchToSeekellEditMode"]],
       "ctrl-k": ["action::Sequence", ["editor::MoveUp", "vim::SwitchToSeekellEditMode"]],
-      "o": ["action::Sequence", ["editor::NewlineBelow", "vim::SwitchToSeekellEditMode"]],
-      "shift-o": ["action::Sequence", ["editor::NewlineAbove", "vim::SwitchToSeekellEditMode"]],
+      // ctrl-e / ctrl-a select like e / a, then type; with a selection already made they
+      // extend it and stay in META mode.
+      "ctrl-e": ["action::Sequence", ["vim::SwitchToSeekellEditModeIfNoSelection", "vim::SeekellSelectToLineEnd"]],
+      "ctrl-a": ["action::Sequence", ["vim::SwitchToSeekellEditModeIfNoSelection", "vim::SeekellSelectToLineStart"]],
       "shift-a": ["action::Sequence", ["editor::MoveToEndOfLine", "vim::SwitchToSeekellEditMode"]],
       "shift-i": [
         "action::Sequence",
@@ -151,6 +167,12 @@
       "shift-u": "editor::Redo",
 
       "/": "buffer_search::Deploy",
+
+      // Menus for one command, staying in META mode.
+      "g": "vim::SeekellGotoMenu",
+      "o": "vim::SeekellWindowMenu",
+      "x": "vim::SeekellCommandMenu",
+      "t": "vim::SeekellTransformMenu",
       // Replay the keyboard macro (record it with ctrl-x q).
       "@": "vim::SeekellReplayMacro",
 
@@ -163,11 +185,19 @@
     }
   },
   {
-    "context": "Editor && vim_mode == seekell_edit && showing_completions",
+    // Inline menus (completions, code actions): ctrl-n / ctrl-p step through the entries.
+    "context": "Editor && (vim_mode == seekell_edit || vim_mode == seekell_meta) && !seekell_menu && (showing_completions || showing_code_actions)",
     "bindings": {
       "ctrl-n": "editor::ContextMenuNext",
       "ctrl-tab": "editor::ContextMenuPrevious",
       "ctrl-p": "editor::ContextMenuPrevious"
+    }
+  },
+  {
+    // META mode hides `enter`; give it back to the code actions menu.
+    "context": "Editor && vim_mode == seekell_meta && !seekell_menu && showing_code_actions",
+    "bindings": {
+      "enter": "editor::ConfirmCodeAction"
     }
   },
   {
@@ -187,44 +217,49 @@
     }
   },
   {
-    // Goto sub-mode (ctrl-g)
-    "context": "Editor && vim_mode == seekell_goto",
+    // Goto menu (ctrl-g; g in META mode). Jumps land in META mode (also after releasing
+    // Ctrl, and in the editor a jump opens).
+    "context": "Editor && seekell_menu == goto",
     "bindings": {
       "escape": "vim::SwitchToSeekellEditMode",
-      "s": "editor::MoveToBeginning",
-      "e": "editor::MoveToEnd",
+
+      "s": ["action::Sequence", ["editor::MoveToBeginning", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "e": ["action::Sequence", ["editor::MoveToEnd", "vim::SwitchToSeekellMetaModeAfterJump"]],
       "g": "go_to_line::Toggle",
-      "ctrl-c": "editor::ToggleComments",
 
       // Jump labels: select a word, or select from the cursor to a word.
       "w": "vim::SeekellJumpToWord",
       "v": "vim::SeekellJumpSelect",
 
       // Language server
-      "d": "editor::GoToDefinition",
-      "r": "editor::FindAllReferences",
-      "t": "editor::GoToTypeDefinition",
-      "i": "editor::GoToImplementation",
+      "d": ["action::Sequence", ["editor::GoToDefinition", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "r": ["action::Sequence", ["editor::FindAllReferences", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "t": ["action::Sequence", ["editor::GoToTypeDefinition", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "i": ["action::Sequence", ["editor::GoToImplementation", "vim::SwitchToSeekellMetaModeAfterJump"]],
       "o": "outline::Toggle",
       "y": "project_symbols::Toggle",
 
       // Next / previous diagnostic and git change
-      "n": "editor::GoToDiagnostic",
-      "p": "editor::GoToPreviousDiagnostic",
-      "]": "editor::GoToHunk",
-      "[": "editor::GoToPreviousHunk",
+      "n": ["action::Sequence", ["editor::GoToDiagnostic", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "p": ["action::Sequence", ["editor::GoToPreviousDiagnostic", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "]": ["action::Sequence", ["editor::GoToHunk", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "[": ["action::Sequence", ["editor::GoToPreviousHunk", "vim::SwitchToSeekellMetaModeAfterJump"]],
 
       // Matching bracket, and back / forward through the jump history
-      "m": "editor::MoveToEnclosingBracket",
-      "b": "pane::GoBack",
-      "f": "pane::GoForward"
+      "m": ["action::Sequence", ["editor::MoveToEnclosingBracket", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "b": ["action::Sequence", ["pane::GoBack", "vim::SwitchToSeekellMetaModeAfterJump"]],
+      "f": ["action::Sequence", ["pane::GoForward", "vim::SwitchToSeekellMetaModeAfterJump"]],
+
+      // Toggle comments
+      "ctrl-c": "editor::ToggleComments"
     }
   },
   {
-    // Window / pane / buffer sub-mode (ctrl-o)
-    "context": "Editor && vim_mode == seekell_window",
+    // Window / pane / buffer menu (ctrl-o; o in META mode). Keep the Terminal section in sync.
+    "context": "Editor && seekell_menu == window",
     "bindings": {
       "escape": "vim::SwitchToSeekellEditMode",
+
       "w": "workspace::ActivateNextPane",
       "q": "pane::JoinIntoNext",
       "o": "pane::JoinAll",
@@ -249,8 +284,56 @@
     }
   },
   {
+    // Command menu (ctrl-x; x in META mode).
+    "context": "Editor && seekell_menu == command",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+
+      "ctrl-s": "workspace::Save",
+      "ctrl-f": "file_finder::Toggle",
+      "ctrl-c": "zed::Quit",
+
+      // Language server
+      "r": "editor::Rename",
+      "a": "editor::ToggleCodeActions",
+      "h": "editor::Hover",
+      "=": "editor::Format",
+
+      // AI: inline assist on the selection
+      "i": "assistant::InlineAssist",
+
+      // Keyboard macro: q starts / stops recording, e replays it.
+      "q": "vim::SeekellToggleMacroRecording",
+      "e": "vim::SeekellReplayMacro"
+    }
+  },
+  {
+    // Transform menu (ctrl-t; t in META mode): acts on the selection, or the word / line
+    // at the cursor.
+    "context": "Editor && seekell_menu == transform",
+    "bindings": {
+      "escape": "vim::SwitchToSeekellEditMode",
+
+      // Case
+      "u": "editor::ConvertToUpperCase",
+      "l": "editor::ConvertToLowerCase",
+      "t": "editor::ConvertToTitleCase",
+      "e": "editor::ConvertToSentenceCase",
+      "~": "editor::ConvertToOppositeCase",
+      "s": "editor::ConvertToSnakeCase",
+      "k": "editor::ConvertToKebabCase",
+      "c": "editor::ConvertToLowerCamelCase",
+      "p": "editor::ConvertToUpperCamelCase",
+      // Lines
+      "o": "editor::SortLinesCaseSensitive",
+      "r": "editor::ReverseLines",
+      "d": "editor::UniqueLinesCaseSensitive",
+      "w": "editor::Rewrap"
+    }
+  },
+  {
     // Window commands in terminals (including agent terminal threads). Terminals have no
-    // seekell modes, so these are ctrl-o chords with the same keys as the window sub-mode.
+    // seekell modes; these are the window menu's ctrl-o chords.
     // A lone ctrl-o still reaches the terminal program after the chord timeout (~1 s), or
     // together with the next key if that key isn't one of these.
     "context": "Terminal",
@@ -279,52 +362,7 @@
     }
   },
   {
-    // Command sub-mode (ctrl-x)
-    "context": "Editor && vim_mode == seekell_command",
-    "bindings": {
-      "escape": "vim::SwitchToSeekellEditMode",
-      "ctrl-s": "workspace::Save",
-      "ctrl-f": "file_finder::Toggle",
-      "ctrl-c": "zed::Quit",
-
-      // Language server
-      "r": "editor::Rename",
-      "a": "editor::ToggleCodeActions",
-      "h": "editor::Hover",
-      "=": "editor::Format",
-
-      // AI: inline assist on the selection
-      "i": "assistant::InlineAssist",
-
-      // Keyboard macro: q starts / stops recording, e replays it.
-      "q": "vim::SeekellToggleMacroRecording",
-      "e": "vim::SeekellReplayMacro"
-    }
-  },
-  {
-    // Transform sub-mode (ctrl-t): acts on the selection, or the word / line at the cursor.
-    "context": "Editor && vim_mode == seekell_transform",
-    "bindings": {
-      "escape": "vim::SwitchToSeekellEditMode",
-      // Case
-      "u": "editor::ConvertToUpperCase",
-      "l": "editor::ConvertToLowerCase",
-      "t": "editor::ConvertToTitleCase",
-      "e": "editor::ConvertToSentenceCase",
-      "~": "editor::ConvertToOppositeCase",
-      "s": "editor::ConvertToSnakeCase",
-      "k": "editor::ConvertToKebabCase",
-      "c": "editor::ConvertToLowerCamelCase",
-      "p": "editor::ConvertToUpperCamelCase",
-      // Lines
-      "o": "editor::SortLinesCaseSensitive",
-      "r": "editor::ReverseLines",
-      "d": "editor::UniqueLinesCaseSensitive",
-      "w": "editor::Rewrap"
-    }
-  },
-  {
-    // Waiting for a jump label (goto mode, w). Escape cancels the jump.
+    // Waiting for a jump label (goto menu, w). Escape cancels the jump.
     "context": "Editor && seekell_mode && vim_mode == waiting",
     "bindings": {
       "escape": "vim::SwitchToSeekellEditMode"

@@ -215,11 +215,7 @@ impl Vim {
                     Mode::HelixNormal
                     | Mode::HelixSelect
                     | Mode::SeekellEdit
-                    | Mode::SeekellReview
-                    | Mode::SeekellGoto
-                    | Mode::SeekellWindow
-                    | Mode::SeekellCommand
-                    | Mode::SeekellTransform => {
+                    | Mode::SeekellMeta => {
                         if selection.is_empty() {
                             // Handle empty selection by operating on single character
                             let start = selection.start;

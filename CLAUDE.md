@@ -7,34 +7,43 @@ upstream as possible.
 
 ## Project goal: seekell mode
 
-Seekell is NOT vim or helix. There is no normal mode.
+Seekell is NOT vim or helix. It has exactly two modes, and edit mode is home.
 
 - **Edit mode is the home mode.** Every editor starts in it. It behaves like a normal
-  editor: typing inserts text, Ctrl chords do the commands.
-- **Review mode** (`C-r`) is for looking over the code and acting on larger parts of the
+  editor: typing inserts text, Ctrl chords do the commands. Bar cursor.
+- **META mode** (`C-r`) is for looking over the code and acting on larger parts of the
   file, not for normal editing. Nothing is typed. Plain `h/j/k/l` move, `H/J/K/L` extend
   a soft selection; plain keys run "big" commands (move / duplicate / delete lines,
-  comment, indent, syntax nodes…); other Ctrl chords work as in edit mode. Commands that
-  start typing switch to edit mode: `C-h` / `C-l` (type before / after the block cursor or
-  the selection), `C-j` / `C-k` (move, then type), open line (`o`/`O`), append / insert
-  (`A`/`I`), and the text-changing chords `C-d`, `C-M-d`, `C-p`, `C-backspace`, `C-n`.
-  Block cursor. Escape (or `i`) goes to edit mode.
-- **Prefix keys enter sub-modes.** Pressing certain chords switches to a temporary
-  sub-mode where further keys run commands. Planned sub-modes (keys are NOT final):
-  - goto mode (planned key: `C-g`)
-  - window / pane / buffer mode (planned key: `C-o`)
-  - command / AI mode (`C-x`), including keyboard macros
-  - transform mode (`C-t`): case conversion, sorting / reversing / deduplicating lines
-  - more may be added later
-- **Sub-modes use a hollow block cursor** so the user can see at a glance they are not in
-  plain edit mode. Edit mode uses a bar cursor.
-- Finishing a sub-mode command returns to the base mode it was entered from (edit or
-  review). Escape always returns to edit mode.
-- **Sub-modes last while Ctrl is held**: the prefix chord opens the sub-mode, Ctrl chords
-  run its keys without Ctrl (`ctrl-o ctrl-l ctrl-l`), and releasing Ctrl returns to the base
-  mode, even if no command ran. A pending jump label survives the release. Only when a
-  sub-mode is entered without Ctrl (command palette) is it one-shot on plain keys. Base
-  modes (edit, review) are toggled instead.
+  comment, indent, syntax nodes…); other Ctrl chords work as in edit mode. You stay in
+  META mode after a command, unless it starts typing; those switch to edit mode: `C-h` /
+  `C-l` (type before / after the block cursor or the selection), `C-j` / `C-k` (move, then
+  type), `C-e` / `C-a` (select to line end / start like `e` / `a`, then type; with a selection
+  already made they extend it and stay in META, `vim::SwitchToSeekellEditModeIfNoSelection`), append /
+  insert (`A`/`I`), and the text-changing chords `C-d`, `C-M-d`, `C-p`, `C-backspace`,
+  `C-n`. Block cursor. Escape (or `i`) goes to edit
+  mode.
+- **Commands change modes too** (2026-12-02, user's request): typing commands go to edit
+  mode, and goto-menu jumps go to META mode (also into a file the jump opens, and after
+  releasing Ctrl). **Selections never change the mode** (2026-12-03, user's request): an
+  earlier version sent jump-label select, `alt-k`, adding cursors / occurrences, search
+  `enter`, `C-S-h/j/k/l` and repeated `C-e` / `C-a` to META; don't add that back. The user
+  also rejected: save → META, repeated movement → META, edits that return to META when
+  done, editors opening in META mode. The go-to-line / outline / symbol pickers don't
+  switch yet.
+- **Menus**: goto (`C-g`), window / pane / buffer (`C-o`), command / AI (`C-x`, including
+  keyboard macros), transform (`C-t`: case, sorting / reversing / deduplicating lines).
+  A menu is a flag on top of the current mode (key context `seekell_menu == goto`…), not
+  a `Mode` of its own.
+  - **Ctrl menus last while Ctrl is held**, in both modes: Ctrl chords run the menu's
+    keys without Ctrl (`ctrl-o ctrl-l ctrl-l`). Releasing Ctrl closes the menu and goes to
+    edit mode (also from META mode, also when no command ran), unless a command in it
+    switched to META mode (the goto jumps). A pending jump label survives the release.
+  - **In META mode, plain `g` / `o` / `x` / `t`** open the same menus for one command, and
+    you stay in META mode.
+  - In a menu, keys it doesn't bind are swallowed and close it. Escape goes to edit mode.
+  - (2026-12-01: an intermediate design made menus plain one-shot key sequences; the user
+    wanted held Ctrl back. There used to be Mode variants per sub-mode and a hollow cursor;
+    keep menus as a flag and don't add those back without asking.)
 - The keybinding layout is still being designed. Treat every binding as provisional, keep
   bindings in the keymap file rather than hardcoded in Rust, and do not invent bindings
   the user has not asked for.
@@ -54,7 +63,7 @@ edit / normal / visual / menu). Ideas worth porting, when asked:
 
 Do not port anything from the Emacs design wholesale. Check what Zed already offers first.
 
-## How seekell is wired in (verified 2026-11-30)
+## How seekell is wired in (verified 2026-12-01)
 
 Seekell is not an independent crate: it is another flavour of the shared `Vim` state
 machine in `crates/vim/`, with its own keymap file. The helix leftovers were removed;
@@ -77,94 +86,103 @@ function and type names to find code (`rg`), not line numbers.
    action fails that test (`cargo test -p zed --bin zed test_seekell_keymap_loads`).
 3. `Vim::enabled()` is true for seekell, so every full-mode editor gets a `Vim` state
    object. `Vim::new` starts in `Mode::SeekellEdit`.
-4. `Vim::extend_key_context` sets `vim_mode == seekell_edit` / `seekell_review` /
-   `seekell_goto` / `seekell_window` / `seekell_command` / `seekell_transform` and the
+4. `Vim::extend_key_context` sets `vim_mode == seekell_edit` / `seekell_meta` and the
    `seekell_mode` flag.
    Seekell modes do NOT add `VimControl`. While a jump label is pending,
    `vim_mode == waiting`.
 5. Keys in `seekell.json` dispatch Zed's own `editor::` / `pane::` / `workspace::` actions
    where possible, and `vim::Seekell*` / `vim::SwitchToSeekell*Mode` actions otherwise.
-6. Sub-modes: `seekell_enter_sub_mode` records the base mode in `Vim::seekell`
-   (`SeekellState::base_mode`) and, when Ctrl is down, starts the hold (below). Without a
-   hold, `Vim::observe_keystrokes` calls `seekell_observe_keystroke`, which returns to the
-   base mode (`seekell_return_to_base_mode`) after any action except the ones listed in
-   `keeps_sub_mode_open` (entering a sub-mode, starting a jump). Before dispatch, `seekell_before_keystroke` swallows any sub-mode key
-   whose binding doesn't come from `seekell.json` or the user's keymap (checked with
-   `is_seekell_binding` / `KeybindSource::from_meta`) and returns to the base mode, so Zed's
-   default bindings (`ctrl-k`, `ctrl-h`…) can't run there.
-   - Held Ctrl: a Ctrl chord with no sub-mode binding of its own runs the binding of the
-     same key without Ctrl (`seekell_binding_without_ctrl`, dispatched with
+6. Menus: `vim::Seekell{Goto,Window,Command,Transform}Menu` call `seekell_open_menu`,
+   which stores `SeekellState::menu` (`SeekellOpenMenu`: which menu, `held` = opened
+   with Ctrl down, `lands_in_meta` = a command in the held menu switched to META, so
+   closing it stays there) and starts the hold if `held`. `extend_key_context` then sets
+   `seekell_menu == <name>` (not while a jump label is pending); the edit and META sections
+   are `&& !seekell_menu`, so only the menu's section matches. `editor_input_enabled` is
+   false while a menu is open. After each action, `seekell_observe_keystroke` keeps a held
+   menu open on a Ctrl chord and otherwise closes it (`seekell_close_menu`: a held menu
+   goes to edit mode unless `lands_in_meta`, a one-shot menu leaves the mode alone), except for the actions in
+   `keeps_menu_open` (opening a menu, starting a jump). Before dispatch,
+   `seekell_before_keystroke` swallows any menu key whose binding doesn't come from
+   `seekell.json` or the user's keymap (`is_seekell_binding` / `KeybindSource::from_meta`)
+   and closes the menu, so Zed's defaults (`ctrl-k`, `ctrl-h`…) can't run there.
+   - Held Ctrl: a Ctrl chord with no menu binding of its own runs the binding of the same
+     key without Ctrl (`seekell_binding_without_ctrl`, dispatched with
      `window.dispatch_action` and recorded for macros with `VimGlobals::observe_action`).
-     The hold (`seekell_hold_sub_mode`) starts when the sub-mode is entered with Ctrl down
-     (or on any Ctrl chord in it): the `SeekellHeldSubMode` global records the mode and the
-     holding `Vim`, and a task polls `window.modifiers()` every 25 ms (gpui only reports
-     modifier changes to the focused element, and seekell has no element). On release,
-     `release_held_sub_mode` returns the holder to its base mode, unless a jump label is
-     pending. The hold follows focus:
-     `Vim::focused` / `Vim::blurred` call `seekell_focused` (enter the held sub-mode if
-     Ctrl is still down) and `seekell_blurred` (leave any sub-mode). Non-editor panes
-     (terminal, project panel) end the chain.
+     The `SeekellHeldMenu` global records the menu and the holding `Vim`, and a task polls
+     `window.modifiers()` every 25 ms (gpui only reports modifier changes to the focused
+     element, and seekell has no element). On release, `release_held_menu` closes the
+     holder's menu, unless a jump label is pending (`handle_seekell_jump_input` closes it
+     when the jump ends). The hold follows focus: `Vim::focused` / `Vim::blurred` call
+     `seekell_focused` (open the held menu if Ctrl is still down) and `seekell_blurred`
+     (leave the menu). Non-editor panes (terminal, project panel) end the chain.
+   - When a held menu closes to edit mode during a macro recording, it records
+     `vim::SwitchToSeekellEditMode`, because replayed macros skip the menus.
 7. Soft selections: the select commands store `SeekellState::soft_selection` (the
-   selections plus where they collapse to), in both base modes. Zed's own selection actions
+   selections; they always collapse to the cursor, i.e. the selection head), in both
+   modes. Zed's own selection actions
    listed in `creates_soft_selection` (syntax node expand / shrink / siblings,
    `SelectLeft/Right/Up/Down`) become soft through `seekell_observe_keystroke`, so no
    wrapper actions are needed. `keeps_soft_selection` treats an `action::Sequence` like its
    first action. `seekell::intercept_keystrokes` (registered in
    `Vim::new`) runs before every keystroke, resolves the binding with
    `Keymap::bindings_for_input`, and collapses the selection unless the action is in
-   `keeps_soft_selection`. After a keeping action, `seekell_observe_keystroke` stores the
+   `keeps_soft_selection` (which lists the menu openers) or the keystroke completes a
+   multi-key binding (`cmd-k …`). Inside a menu nothing collapses it, so menu commands act
+   on the selection. After a keeping action, `seekell_observe_keystroke` stores the
    new selections. If the editor's selections no longer match the stored ones (mouse,
    search…), the selection is no longer soft. Actions run without a keystroke (command
    palette, menus) never collapse it.
-8. `ctrl-s` is `vim::SeekellSelectInSelection`: with a non-empty selection it dispatches
+8. Landing in META mode: keymap bindings are `action::Sequence`s ending in
+   `vim::SwitchToSeekellMetaMode` (`seekell_enter_meta_mode`, which also sets the held
+   menu's `lands_in_meta`). Goto jumps use `vim::SwitchToSeekellMetaModeAfterJump`
+   instead, which also sets the `SeekellPendingMetaLanding` global: the next seekell editor
+   that gets focus (`seekell_focused`) switches to META, because a jump to another file
+   focuses its editor later. The next keystroke in a focused seekell editor clears it
+   (`seekell_before_keystroke`). `creates_soft_selection` treats a sequence like its first
+   action. Selection commands never switch modes.
+9. `ctrl-s` is `vim::SeekellSelectInSelection`: with a non-empty selection it dispatches
    the shared `vim::HelixSelectRegex` (search bar, regex, within the selection), otherwise
    it does nothing. Seekell binds `enter` in `BufferSearchBar && !in_replace` to
    `vim::SeekellSearchSubmit` (workspace action, `register_workspace_actions`, called from
    vim's workspace setup): after `HelixSelectRegex` (`vim.search.helix_select`) it runs
    vim's `search_submit`, which selects every match; otherwise it dispatches
    `search::SelectNextMatch`, Zed's normal `enter`. `buffer_search::Deploy` resets the flag.
-9. Keyboard macros reuse vim's recorder (`VimGlobals::recording_register`, keystroke
+10. Keyboard macros reuse vim's recorder (`VimGlobals::recording_register`, keystroke
    observers, `Vim::replay_register`), always in register `q`
    (`SeekellToggleMacroRecording`, `SeekellReplayMacro`). Replayed actions skip the
    keystroke hook, so `seekell_collapse_soft_selection` records an explicit
    `vim::SeekellCollapseSoftSelection` when it collapses during a recording. During a
-   replay, entering a sub-mode and starting a jump are no-ops.
-10. Which-key for sub-modes: `extend_key_context` adds the `seekell_sub_mode` flag in a
-   sub-mode (not while a jump label is pending). The `which_key` crate checks the focused
-   context after the frame that follows each keystroke (`update_seekell_sub_mode_popup`),
-   opens `WhichKeyModal::new_for_seekell_sub_mode` after `which_key.delay_ms`, and closes it
-   when the flag is gone. It lists only seekell (`KeybindSource::Vim`) and user bindings,
-   the same rule the sub-mode uses to swallow keys. Needs `"which_key": { "enabled": true }`.
+   replay, opening a menu and starting a jump are no-ops.
 
 ### Mode plumbing (shared code: edit minimally)
 
 - `crates/vim/src/state.rs`
-  - `enum Mode` holds `SeekellEdit`, `SeekellReview`, `SeekellGoto`, `SeekellWindow`,
-    `SeekellCommand`, `SeekellTransform`. The `Display` impl gives the status-bar label.
-  - `Mode::is_seekell()`, `Mode::is_seekell_base_mode()` and `Mode::is_seekell_sub_mode()`:
-    every new seekell mode must be added there.
+  - `enum Mode` holds `SeekellEdit` and `SeekellMeta`. The `Display` impl gives the
+    status-bar label (`EDIT` / `META`).
+  - `Mode::is_seekell()`: a new seekell mode must be added there.
   - `enum Operator` holds only `SeekellJump` (pending jump label, with a
     `SeekellJumpKind`: select the word / select from the cursor), also listed in `id()`, `status()`,
     `is_waiting()` and `starts_dot_recording()`.
 - `crates/vim/src/vim.rs`
   - `Vim::new`: the starting mode, and the soft-selection keystroke interceptor.
-  - The `seekell: SeekellState` field on `Vim` (soft selection, base mode).
+  - The `seekell: SeekellState` field on `Vim` (the soft selection, the open menu).
   - `focused` / `blurred`: call `seekell_focused` / `seekell_blurred`.
   - Workspace setup: calls `seekell::register_workspace_actions`.
   - `switch_mode`: when seekell is enabled, any non-seekell mode requested by shared vim
     code becomes `SeekellEdit`.
-  - `cursor_shape`: `Bar` for edit mode, `Block` for review mode, `Hollow` for sub-modes.
-  - `editor_input_enabled`: true in `SeekellEdit` (like `Insert`), false in review mode
-    and sub-modes.
-  - `extend_key_context`, `observe_keystrokes` (sub-mode hook and jump label input),
+  - `cursor_shape`: `Bar` for edit mode, `Block` for META mode.
+  - `editor_input_enabled`: true in `SeekellEdit` (like `Insert`), false in META mode and
+    while a menu is open.
+  - `extend_key_context` (`seekell_menu`), `observe_keystrokes` (menu / soft-selection
+    hook and jump label input),
     `clear_operator` (clears jump labels), `transaction_undone`, `clip_at_line_ends`,
     `state_for_editor_settings` (edit predictions show in edit mode).
 - Exhaustive `match self.mode` arms that ignore seekell: `motion.rs` (two),
-  `object.rs`, `normal/convert.rs`, and more in `vim.rs`; `rg SeekellTransform` finds every
+  `object.rs`, `normal/convert.rs`, and more in `vim.rs`; `rg SeekellMeta` finds every
   place a new mode must be added.
-- `crates/vim/src/mode_indicator.rs`: status-bar colours (review mode reuses the edit-mode
+- `crates/vim/src/mode_indicator.rs`: status-bar colours (META mode reuses the edit-mode
   colours). Theme keys
-  `vim.seekell_edit.*`, `vim.seekell_sub_mode.*` and `vim.seekell_jump_label.foreground`
+  `vim.seekell_edit.*` and `vim.seekell_jump_label.foreground`
   live in `settings_content`, `theme` and `theme_settings`.
 - Test helper: `VimTestContext::enable_seekell()` in `src/test/vim_test_context.rs`
   turns vim off, seekell on, and rebinds `default-macos.json` + `seekell.json` (loaded
@@ -174,10 +192,11 @@ function and type names to find code (`rg`), not line numbers.
 ### Seekell's own code (free to change)
 
 - `crates/vim/src/seekell.rs`: the `actions!` list (every `vim::Seekell*` and
-  `vim::SwitchToSeekell*Mode` name), `register()`, the sub-mode hook, the selection
-  commands (word / WORD / line / line-end / line-start / collapse / keep newest),
+  `vim::SwitchToSeekell*Mode` / `vim::Seekell*Menu` name), `register()`, the menu and
+  soft-selection hooks, the held-Ctrl logic, the selection
+  commands (word / WORD / line-end / line-start / collapse / keep newest),
   edit before / after the cursor (`seekell_edit_beside_cursor`), select-in-selection, macros, `creates_soft_selection` / `keeps_soft_selection`,
-  the held-Ctrl logic, the word jump labels (`seekell_start_jump`,
+  the word jump labels (`seekell_start_jump`,
   `handle_seekell_jump_input`, `seekell_jump_to_target` and the label layout helpers), and
   the tests at the end.
 - To remove a feature: delete the action in `actions!`, its line in `register()`, its
@@ -195,16 +214,21 @@ function and type names to find code (`rg`), not line numbers.
 - `vim.json` contains no seekell bindings and must stay identical to upstream.
 - Terminals have no `Vim` state, so no seekell modes. The window commands are `ctrl-o`
   chords in the `Terminal` context instead (`test_seekell_terminal_window_chords` in
-  `zed.rs`). Keep them in sync with the window sub-mode keys.
+  `zed.rs`). Keep them in sync with the window menu keys.
 - The edit-mode section's context is `Editor && (vim_mode == seekell_edit || vim_mode ==
-  seekell_review)`, so its Ctrl chords also work in review mode. The review section comes
+  seekell_meta)`, so its Ctrl chords also work in META mode. The META section comes
   after it and binds plain keys, overrides `C-h/j/k/l` and the text-changing chords so they
   switch to edit mode (`vim::SeekellEditBefore/After`, or `action::Sequence` with
   `vim::SwitchToSeekellEditMode`), plus `null` for keys that would edit text (`enter`,
-  `backspace`…). In review mode `alt-j/k` move lines and `+`/`-` expand / shrink (in edit
+  `backspace`…). In META mode `alt-j/k` move lines and `+`/`-` expand / shrink (in edit
   mode `alt-j/k` shrink / expand).
+- The edit section binds the Ctrl menu openers (`ctrl-g`…), the META section the plain
+  ones (`g`, `o`, `x`, `t`); both open the same menu. The menu sections come after that,
+  one per menu, with context `Editor && seekell_menu == <name>`, binding plain keys (held
+  Ctrl reaches them through `seekell_binding_without_ctrl`) plus the few explicit Ctrl
+  chords (`ctrl-x ctrl-s`…) and `escape`.
 - Not ported yet: mouse selections becoming soft, visual mode (`C-v`, not wanted for
-  now), cycle paste (`M-p`, Zed has no kill ring), AI commands in the `ctrl-x` sub-mode
+  now), cycle paste (`M-p`, Zed has no kill ring), AI commands in the `ctrl-x` menu
   beyond inline assist (`i`).
 
 ### Settings and UI toggles (done, leave alone)
@@ -212,10 +236,13 @@ function and type names to find code (`rg`), not line numbers.
 `crates/settings_content/src/settings_content.rs`, `assets/settings/default.json`,
 `crates/zed/src/zed/quick_action_bar.rs`, `crates/settings_ui/src/page_data.rs`.
 
-`crates/which_key/` has the seekell sub-mode popup (`seekell_sub_mode_label`,
-`bindings_for_seekell_sub_mode`, `update_seekell_sub_mode_popup`, a configurable popup
-header in `pending_bindings.rs`, and a test). Its pending-keystrokes indicator is upstream
-again, so it also shows half-typed chords (`cmd-k …`) in seekell.
+`crates/which_key/` has the seekell menu popup (`seekell_menu_label`,
+`bindings_for_seekell_menu`, `update_seekell_menu_popup`, `WhichKeyModal::new_for_seekell_menu`,
+a configurable popup header in `pending_bindings.rs`, and a test): it shows after
+`which_key.delay_ms` while the focused context has `seekell_menu`, listing only seekell
+(`KeybindSource::Vim`) and user bindings, the same rule the menu uses to swallow keys. Needs
+`"which_key": { "enabled": true }`. Its pending-keystrokes indicator is upstream, so it also
+shows half-typed chords (`cmd-k …`).
 
 ## Other fork additions (not seekell-specific)
 
@@ -249,15 +276,16 @@ again, so it also shows half-typed chords (`cmd-k …`) in seekell.
 
 ## Testing seekell
 - Where possible add tests next to existing vim/helix tests, using the same test
-  harness, covering: mode switching, returning to edit mode, and each sub-mode's key.
-- For things only visible in the UI (hollow cursor, keymap precedence), say clearly that
+  harness, covering: mode switching, returning to edit mode, and the menu keys.
+- For things only visible in the UI (cursor shape, which-key popup, real Ctrl release
+  timing, keymap precedence), say clearly that
   they need a manual check in the running editor instead of claiming they work.
 
 ## Working style
 
 - If a request is ambiguous about keybindings or mode behaviour, ask. The design is still
   evolving and guessing creates rework.
-- Before large changes (new sub-mode, anything touching shared vim code), outline the plan
+- Before large changes (a new mode, anything touching shared vim code), outline the plan
   and the files involved first.
 - When finishing a task, list what was changed, what was verified (compiled, tested, run),
   and what still needs a manual check.

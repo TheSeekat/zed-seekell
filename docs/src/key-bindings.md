@@ -155,7 +155,7 @@ It's worth noting that attributes are only available on the node they are define
 
 > Note: Before Zed v0.197.x, the `!` operator only looked at one node at a time, and `>` meant "parent" not "ancestor". This meant that `!Editor` would match the context `Workspace > Pane > Editor`, because (confusingly) the Pane matches `!Editor`, and that `os == macos > Editor` did not match the context `Workspace > Pane > Editor` because of the intermediate `Pane` node.
 
-If you're using Vim mode, we have information on how [vim modes influence the context](./vim.md#selecting-the-correct-context). Helix and Seekell modes are built on top of the shared Vim infrastructure. Seekell sets `seekell_mode` and `vim_mode == seekell_edit` (or `seekell_goto`, `seekell_window`, `seekell_command`).
+If you're using Vim mode, we have information on how [vim modes influence the context](./vim.md#selecting-the-correct-context). Helix and Seekell modes are built on top of the shared Vim infrastructure. Seekell sets `seekell_mode` and `vim_mode == seekell_edit` (or `seekell_meta`).
 
 ### Actions
 

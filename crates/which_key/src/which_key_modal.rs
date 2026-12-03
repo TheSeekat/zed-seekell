@@ -11,7 +11,7 @@ use ui::{DynamicSpacing, prelude::*};
 use workspace::Workspace;
 
 use crate::{
-    bindings_for_seekell_sub_mode, bindings_for_which_key, map_pending_keystrokes,
+    bindings_for_seekell_menu, bindings_for_which_key, map_pending_keystrokes,
     pending_bindings::{PendingBindingRow, PendingBindings, prepare_pending_bindings},
 };
 
@@ -21,7 +21,7 @@ pub struct WhichKeyModal {
     scroll_handle: ScrollHandle,
     bindings: Rc<[PendingBindingRow]>,
     pending_keys: Rc<[KeybindingKeystroke]>,
-    /// Replaces the "is waiting for more keys…" header (seekell sub-modes).
+    /// Replaces the "is waiting for more keys…" header (seekell menus).
     header_label: Option<SharedString>,
     _pending_input_subscription: Option<Subscription>,
     _focus_out_subscription: Subscription,
@@ -58,11 +58,11 @@ impl WhichKeyModal {
         this
     }
 
-    /// Lists the keys of the focused seekell sub-mode (`mode_label`, for example "goto mode").
-    /// The caller closes it when the sub-mode ends.
-    pub fn new_for_seekell_sub_mode(
+    /// Lists the keys of the focused seekell menu (`menu_label`, for example "goto menu").
+    /// The caller closes it when the menu ends.
+    pub fn new_for_seekell_menu(
         workspace: WeakEntity<Workspace>,
-        mode_label: SharedString,
+        menu_label: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -72,9 +72,9 @@ impl WhichKeyModal {
             _workspace: workspace,
             focus_handle: focus_handle.clone(),
             scroll_handle: ScrollHandle::new(),
-            bindings: prepare_pending_bindings(bindings_for_seekell_sub_mode(window), cx).into(),
+            bindings: prepare_pending_bindings(bindings_for_seekell_menu(window), cx).into(),
             pending_keys: Rc::from([]),
-            header_label: Some(mode_label),
+            header_label: Some(menu_label),
             _pending_input_subscription: None,
             _focus_out_subscription: window.on_focus_out(&focus_handle, cx, move |_, _, cx| {
                 handle.update(cx, |_, cx| cx.emit(DismissEvent)).ok();

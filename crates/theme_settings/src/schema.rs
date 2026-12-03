@@ -886,16 +886,8 @@ pub fn theme_colors_refinement(
             .vim_seekell_edit_background
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
-        vim_seekell_sub_mode_background: this
-            .vim_seekell_sub_mode_background
-            .as_ref()
-            .and_then(|color| try_parse_color(color).ok()),
         vim_seekell_edit_foreground: this
             .vim_seekell_edit_foreground
-            .as_ref()
-            .and_then(|color| try_parse_color(color).ok()),
-        vim_seekell_sub_mode_foreground: this
-            .vim_seekell_sub_mode_foreground
             .as_ref()
             .and_then(|color| try_parse_color(color).ok()),
     }

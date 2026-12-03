@@ -1,12 +1,15 @@
 //! Seekell: an Emacs-flavoured modal keymap.
 //!
-//! There are two base modes. Edit mode, where every editor starts, types text and runs
-//! commands on Ctrl chords. Review mode is for working on larger parts of a file: plain
-//! keys run commands and nothing is typed; commands that start typing switch back to edit
-//! mode. Prefix keys enter sub-modes (goto, window, command, transform) with a hollow
-//! cursor, which stay open while Ctrl is held: Ctrl chords run the sub-mode's keys without
-//! Ctrl. Releasing Ctrl returns to the base mode the sub-mode came from. Escape always
-//! returns to edit mode.
+//! There are two modes. Edit mode, where every editor starts, types text and runs commands
+//! on Ctrl chords. META mode is for working on larger parts of a file: plain keys run
+//! commands and nothing is typed; commands that start typing switch back to edit mode.
+//! Escape always returns to edit mode.
+//!
+//! Menus (goto, window, command, transform) are opened by a prefix key; their keys run
+//! commands. A menu opened with a Ctrl chord stays open while Ctrl is held (Ctrl chords run
+//! the menu's keys without Ctrl, so `ctrl-o ctrl-l ctrl-l` works), and releasing Ctrl closes
+//! it and goes to edit mode. A menu opened with a plain key (META mode) runs one command
+//! and leaves you in the mode you were in.
 //! All bindings live in `assets/keymaps/seekell.json`.
 //!
 //! Selections made by the select commands are "soft": the next command removes them
@@ -32,8 +35,6 @@ use gpui::{
 };
 use language::{CharKind, Point, Selection};
 use multi_buffer::{MultiBufferRow, MultiBufferSnapshot, ToOffset as _};
-use schemars::JsonSchema;
-use serde::Deserialize;
 use settings::{ActionSequence, KeybindSource, KeymapFile, KeymapFileLoadResult};
 use std::time::Duration;
 use text::{Bias, SelectionGoal};
@@ -57,16 +58,22 @@ actions!(
     [
         /// Returns to Seekell edit mode, where typing inserts text.
         SwitchToSeekellEditMode,
-        /// Enters Seekell review mode, where plain keys run commands and nothing is typed.
-        SwitchToSeekellReviewMode,
-        /// Enters the Seekell goto sub-mode.
-        SwitchToSeekellGotoMode,
-        /// Enters the Seekell window / pane / buffer sub-mode.
-        SwitchToSeekellWindowMode,
-        /// Enters the Seekell command sub-mode.
-        SwitchToSeekellCommandMode,
-        /// Enters the Seekell transform sub-mode (case conversion, sorting lines…).
-        SwitchToSeekellTransformMode,
+        /// Enters Seekell META mode, where plain keys run commands and nothing is typed.
+        SwitchToSeekellMetaMode,
+        /// Enters Seekell edit mode, but only when no selection is made; with a selection,
+        /// stays in the current mode.
+        SwitchToSeekellEditModeIfNoSelection,
+        /// Enters Seekell META mode after a jump. When the jump opens another editor
+        /// (another file, the references list), that editor starts in META mode too.
+        SwitchToSeekellMetaModeAfterJump,
+        /// Opens the Seekell goto menu.
+        SeekellGotoMenu,
+        /// Opens the Seekell window / pane / buffer menu.
+        SeekellWindowMenu,
+        /// Opens the Seekell command menu (files, language server, AI, macros).
+        SeekellCommandMenu,
+        /// Opens the Seekell transform menu (case conversion, sorting lines…).
+        SeekellTransformMenu,
         /// Selects from the cursor to the end of the next word.
         SeekellSelectNextWord,
         /// Selects from the cursor to the start of the previous word.
@@ -75,8 +82,6 @@ actions!(
         SeekellSelectNextBigWord,
         /// Selects from the cursor to the start of the previous whitespace-separated WORD.
         SeekellSelectPreviousBigWord,
-        /// Selects the current line, without its line break.
-        SeekellSelectLine,
         /// Extends the selection's end to the end of the line, then line by line downwards.
         SeekellSelectToLineEnd,
         /// Extends the selection's start to the indentation, then column 0, then line by line upwards.
@@ -108,19 +113,12 @@ actions!(
         /// Search bar `enter`: after `vim::HelixSelectRegex` (select inside the selection),
         /// selects every match; otherwise goes to the next match.
         SeekellSearchSubmit,
+        /// Collapses every selection to its cursor, the way a soft selection collapses
+        /// before a command. Macros record it, because replayed commands don't go through
+        /// the keystroke hook that collapses soft selections.
+        SeekellCollapseSoftSelection,
     ]
 );
-
-/// Collapses every selection the way a soft selection collapses before a command. Macros
-/// record it, because replayed commands don't go through the keystroke hook that collapses
-/// soft selections.
-#[derive(Clone, Deserialize, JsonSchema, PartialEq, Action)]
-#[action(namespace = vim)]
-#[serde(deny_unknown_fields)]
-pub struct SeekellCollapseSoftSelection {
-    #[serde(default)]
-    to_end: bool,
-}
 
 /// The register seekell records keyboard macros into.
 const SEEKELL_MACRO_REGISTER: char = 'q';
@@ -136,33 +134,32 @@ pub fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
     Vim::action(
         editor,
         cx,
-        |vim, _: &SwitchToSeekellReviewMode, window, cx| {
-            vim.seekell_release_hold(cx);
-            vim.clear_operator(window, cx);
-            vim.switch_mode(Mode::SeekellReview, true, window, cx);
+        |vim, _: &SwitchToSeekellMetaMode, window, cx| {
+            vim.seekell_enter_meta_mode(window, cx);
         },
     );
     Vim::action(
         editor,
         cx,
-        |vim, _: &SwitchToSeekellGotoMode, window, cx| {
-            vim.seekell_enter_sub_mode(Mode::SeekellGoto, window, cx);
+        |vim, _: &SwitchToSeekellMetaModeAfterJump, window, cx| {
+            // A jump to another editor focuses it later (the language server answers
+            // first), so that editor picks up the request when it gets focus.
+            cx.set_global(SeekellPendingMetaLanding(true));
+            vim.seekell_enter_meta_mode(window, cx);
         },
     );
-    Vim::action(
-        editor,
-        cx,
-        |vim, _: &SwitchToSeekellWindowMode, window, cx| {
-            vim.seekell_enter_sub_mode(Mode::SeekellWindow, window, cx);
-        },
-    );
-    Vim::action(
-        editor,
-        cx,
-        |vim, _: &SwitchToSeekellCommandMode, window, cx| {
-            vim.seekell_enter_sub_mode(Mode::SeekellCommand, window, cx);
-        },
-    );
+    Vim::action(editor, cx, |vim, _: &SeekellGotoMenu, window, cx| {
+        vim.seekell_open_menu(SeekellMenu::Goto, window, cx);
+    });
+    Vim::action(editor, cx, |vim, _: &SeekellWindowMenu, window, cx| {
+        vim.seekell_open_menu(SeekellMenu::Window, window, cx);
+    });
+    Vim::action(editor, cx, |vim, _: &SeekellCommandMenu, window, cx| {
+        vim.seekell_open_menu(SeekellMenu::Command, window, cx);
+    });
+    Vim::action(editor, cx, |vim, _: &SeekellTransformMenu, window, cx| {
+        vim.seekell_open_menu(SeekellMenu::Transform, window, cx);
+    });
     Vim::action(editor, cx, |vim, _: &SeekellSelectNextWord, window, cx| {
         vim.seekell_select_from_head(window, cx, next_word_end);
     });
@@ -187,7 +184,24 @@ pub fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
             vim.seekell_select_from_head(window, cx, previous_big_word_start);
         },
     );
-    Vim::action(editor, cx, Vim::seekell_select_line);
+    Vim::action(
+        editor,
+        cx,
+        |vim, _: &SwitchToSeekellEditModeIfNoSelection, window, cx| {
+            let has_selection = vim
+                .update_editor(cx, |_, editor, cx| {
+                    editor
+                        .selections
+                        .all::<Point>(&editor.display_snapshot(cx))
+                        .iter()
+                        .any(|selection| !selection.is_empty())
+                })
+                .unwrap_or(false);
+            if !has_selection {
+                vim.seekell_return_to_edit_mode(window, cx);
+            }
+        },
+    );
     Vim::action(editor, cx, Vim::seekell_select_to_line_end);
     Vim::action(editor, cx, Vim::seekell_select_to_line_start);
     Vim::action(editor, cx, Vim::seekell_collapse_selection);
@@ -204,13 +218,6 @@ pub fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
     Vim::action(editor, cx, |vim, _: &SeekellJumpSelect, window, cx| {
         vim.seekell_start_jump(SeekellJumpKind::SelectFromCursor, window, cx);
     });
-    Vim::action(
-        editor,
-        cx,
-        |vim, _: &SwitchToSeekellTransformMode, window, cx| {
-            vim.seekell_enter_sub_mode(Mode::SeekellTransform, window, cx);
-        },
-    );
     Vim::action(editor, cx, Vim::seekell_keep_newest_selection);
     Vim::action(editor, cx, Vim::seekell_select_in_selection);
     Vim::action(editor, cx, |vim, _: &SeekellEditBefore, window, cx| {
@@ -224,14 +231,9 @@ pub fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
     Vim::action(
         editor,
         cx,
-        |vim, action: &SeekellCollapseSoftSelection, window, cx| {
-            let collapse = if action.to_end {
-                SoftSelectionCollapse::End
-            } else {
-                SoftSelectionCollapse::Head
-            };
+        |vim, _: &SeekellCollapseSoftSelection, window, cx| {
             vim.seekell.soft_selection = None;
-            vim.seekell_collapse_selections(collapse, window, cx);
+            vim.seekell_collapse_selections(window, cx);
         },
     );
 }
@@ -247,7 +249,7 @@ pub(crate) fn register_workspace_actions(workspace: &mut Workspace) {
         let selects_all_matches = vim
             .as_ref()
             .is_some_and(|vim| vim.entity.read(cx).search.helix_select);
-        match vim {
+        match vim.as_ref() {
             Some(vim) if selects_all_matches => vim.entity.update(cx, |_, cx| {
                 cx.defer_in(window, |vim, window, cx| vim.search_submit(window, cx))
             }),
@@ -260,40 +262,73 @@ pub(crate) fn register_workspace_actions(workspace: &mut Workspace) {
 #[derive(Default)]
 pub(crate) struct SeekellState {
     soft_selection: Option<SeekellSoftSelection>,
-    /// The base mode (edit or review) the current sub-mode returns to.
-    base_mode: Option<Mode>,
+    /// The open menu, if any.
+    menu: Option<SeekellOpenMenu>,
 }
 
-/// How often a held sub-mode checks whether Ctrl was released. gpui only reports modifier
+/// A seekell menu. Its keys are bound in `seekell.json` under `seekell_menu == <name>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SeekellMenu {
+    Goto,
+    Window,
+    Command,
+    Transform,
+}
+
+impl SeekellMenu {
+    /// The value of the `seekell_menu` key context entry while the menu is open.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SeekellMenu::Goto => "goto",
+            SeekellMenu::Window => "window",
+            SeekellMenu::Command => "command",
+            SeekellMenu::Transform => "transform",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SeekellOpenMenu {
+    menu: SeekellMenu,
+    /// Opened with a Ctrl chord: the menu stays open while Ctrl is held, and closing it
+    /// goes to edit mode. Otherwise it runs one command and leaves the mode alone.
+    held: bool,
+    /// A command in this held menu switched to META mode (a jump): closing the menu stays
+    /// in META mode instead of going to edit mode.
+    lands_in_meta: bool,
+}
+
+/// How often a held menu checks whether Ctrl was released. gpui only reports modifier
 /// changes to the focused element, which seekell has no hook into.
 const HOLD_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
-/// A sub-mode kept open by holding Ctrl. It follows focus: when a command moves focus to
-/// another editor while Ctrl is held, that editor enters the same sub-mode.
+/// A menu kept open by holding Ctrl. It follows focus: when a command moves focus to
+/// another editor while Ctrl is held, that editor opens the same menu.
 #[derive(Default)]
-struct SeekellHeldSubMode(Option<HeldSubMode>);
+struct SeekellHeldMenu(Option<HeldMenu>);
 
-impl Global for SeekellHeldSubMode {}
+impl Global for SeekellHeldMenu {}
 
-struct HeldSubMode {
-    mode: Mode,
+struct HeldMenu {
+    menu: SeekellMenu,
     holder: WeakEntity<Vim>,
     /// Tells a polling task whether the hold it watches is still the current one.
     generation: usize,
+    /// See `SeekellOpenMenu::lands_in_meta`; carried along when the hold follows focus.
+    lands_in_meta: bool,
 }
 
-/// Where a soft selection collapses to when the next command removes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SoftSelectionCollapse {
-    /// Word and line selections: typing continues after the selected text.
-    End,
-    /// Line-edge selections (`SeekellSelectToLineEnd` / `Start`): the cursor stays put.
-    Head,
-}
+/// Set by `SwitchToSeekellMetaModeAfterJump`: the next seekell editor to get focus starts
+/// in META mode. Cleared by the next keystroke in a seekell editor, so it only reaches an
+/// editor that the jump itself focused (or one focused with the mouse before any key).
+#[derive(Default)]
+struct SeekellPendingMetaLanding(bool);
 
-/// A selection made by a seekell select command, removed by the next command.
+impl Global for SeekellPendingMetaLanding {}
+
+/// A selection made by a seekell select command, removed by the next command. It
+/// collapses to its cursor (the selection head), so typing continues where the cursor is.
 pub(crate) struct SeekellSoftSelection {
-    collapse: SoftSelectionCollapse,
     /// The selections as they were left by the last command that kept them. If the
     /// editor's selections no longer match (a mouse click, a search…), the selection is
     /// no longer soft.
@@ -371,24 +406,24 @@ pub(crate) fn intercept_keystrokes(cx: &mut Context<Vim>) -> Subscription {
     })
 }
 
-/// The soft selection an action makes, if it makes one when there is none yet.
-fn creates_soft_selection(action: &dyn gpui::Action) -> Option<SoftSelectionCollapse> {
+/// Whether an action makes a soft selection when there is none yet.
+/// An action sequence makes one when its first action does.
+fn creates_soft_selection(action: &dyn gpui::Action) -> bool {
+    if let Some(sequence) = action.as_any().downcast_ref::<ActionSequence>() {
+        return sequence
+            .0
+            .first()
+            .is_some_and(|action| creates_soft_selection(action.as_ref()));
+    }
     let action = action.as_any();
-    if action.is::<SelectLargerSyntaxNode>()
+    action.is::<SelectLargerSyntaxNode>()
         || action.is::<SelectSmallerSyntaxNode>()
         || action.is::<SelectNextSyntaxNode>()
         || action.is::<SelectPreviousSyntaxNode>()
-    {
-        Some(SoftSelectionCollapse::End)
-    } else if action.is::<SelectLeft>()
+        || action.is::<SelectLeft>()
         || action.is::<SelectRight>()
         || action.is::<SelectUp>()
         || action.is::<SelectDown>()
-    {
-        Some(SoftSelectionCollapse::Head)
-    } else {
-        None
-    }
 }
 
 /// Whether an action keeps a soft selection instead of removing it first. An action
@@ -400,7 +435,7 @@ fn keeps_soft_selection(action: &dyn gpui::Action) -> bool {
             .first()
             .is_some_and(|action| keeps_soft_selection(action.as_ref()));
     }
-    if creates_soft_selection(action).is_some() {
+    if creates_soft_selection(action) {
         return true;
     }
     let action = action.as_any();
@@ -408,7 +443,6 @@ fn keeps_soft_selection(action: &dyn gpui::Action) -> bool {
         || action.is::<SeekellSelectPreviousWord>()
         || action.is::<SeekellSelectNextBigWord>()
         || action.is::<SeekellSelectPreviousBigWord>()
-        || action.is::<SeekellSelectLine>()
         || action.is::<SeekellSelectToLineEnd>()
         || action.is::<SeekellSelectToLineStart>()
         || action.is::<SeekellLeft>()
@@ -439,23 +473,25 @@ fn keeps_soft_selection(action: &dyn gpui::Action) -> bool {
         || action.is::<Indent>()
         || action.is::<Outdent>()
         || action.is::<ToggleComments>()
-        // Sub-mode commands act on the selection (for example, toggle comments).
-        || action.is::<SwitchToSeekellGotoMode>()
-        || action.is::<SwitchToSeekellWindowMode>()
-        || action.is::<SwitchToSeekellCommandMode>()
-        || action.is::<SwitchToSeekellTransformMode>()
         || action.is::<SwitchToSeekellEditMode>()
-        || action.is::<SwitchToSeekellReviewMode>()
+        || action.is::<SwitchToSeekellEditModeIfNoSelection>()
+        || action.is::<SwitchToSeekellMetaMode>()
+        || action.is::<SwitchToSeekellMetaModeAfterJump>()
+        // Menu commands act on the selection.
+        || action.is::<SeekellGotoMenu>()
+        || action.is::<SeekellWindowMenu>()
+        || action.is::<SeekellCommandMenu>()
+        || action.is::<SeekellTransformMenu>()
         || action.is::<SeekellToggleMacroRecording>()
 }
 
-/// Whether an action keeps a sub-mode open instead of finishing it.
-fn keeps_sub_mode_open(action: &dyn gpui::Action) -> bool {
+/// Whether an action keeps a menu open instead of finishing it.
+fn keeps_menu_open(action: &dyn gpui::Action) -> bool {
     let action = action.as_any();
-    action.is::<SwitchToSeekellGotoMode>()
-        || action.is::<SwitchToSeekellWindowMode>()
-        || action.is::<SwitchToSeekellCommandMode>()
-        || action.is::<SwitchToSeekellTransformMode>()
+    action.is::<SeekellGotoMenu>()
+        || action.is::<SeekellWindowMenu>()
+        || action.is::<SeekellCommandMenu>()
+        || action.is::<SeekellTransformMenu>()
         || action.is::<SeekellJumpToWord>()
         || action.is::<SeekellJumpSelect>()
 }
@@ -476,19 +512,19 @@ fn is_ctrl_chord(keystroke: &Keystroke) -> bool {
     modifiers.control && !modifiers.alt && !modifiers.platform && !modifiers.function
 }
 
-/// Ends the held sub-mode, if any: its holder returns to its base mode.
-fn release_held_sub_mode(window: &mut Window, cx: &mut App) {
-    if !cx.has_global::<SeekellHeldSubMode>() {
+/// Ends the held menu, if any: its holder closes it (and goes to edit mode).
+fn release_held_menu(window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<SeekellHeldMenu>() {
         return;
     }
-    let Some(held) = cx.global_mut::<SeekellHeldSubMode>().0.take() else {
+    let Some(held) = cx.global_mut::<SeekellHeldMenu>().0.take() else {
         return;
     };
     if let Some(holder) = held.holder.upgrade() {
         holder.update(cx, |vim, cx| {
             // A pending jump waits for its label, typed after Ctrl is released.
-            if vim.mode.is_seekell_sub_mode() && vim.active_operator().is_none() {
-                vim.seekell_return_to_base_mode(window, cx);
+            if vim.seekell.menu.is_some() && vim.active_operator().is_none() {
+                vim.seekell_close_menu(window, cx);
             }
         });
     }
@@ -559,57 +595,58 @@ impl Vim {
         let Some(action) = keystroke_event.action.as_ref() else {
             return;
         };
-        if self.mode.is_seekell_sub_mode() {
-            if keeps_sub_mode_open(action.as_ref()) {
+        if let Some(open_menu) = self.seekell.menu {
+            if keeps_menu_open(action.as_ref()) {
                 return;
             }
-            if is_ctrl_chord(&keystroke_event.keystroke) {
-                // Ctrl is still held: stay in the sub-mode until it is released.
-                self.seekell_hold_sub_mode(window, cx);
+            if open_menu.held && is_ctrl_chord(&keystroke_event.keystroke) {
+                // Ctrl is still held: stay in the menu until it is released.
+                self.seekell_hold_menu(window, cx);
             } else {
-                // A sub-mode runs one command, then returns to the base mode.
-                self.seekell_return_to_base_mode(window, cx);
+                self.seekell_close_menu(window, cx);
             }
         } else if keeps_soft_selection(action.as_ref()) {
             // The command kept (or made) a soft selection: remember what it left behind.
-            let collapse = match self.seekell.soft_selection.take() {
-                Some(soft_selection) => Some(soft_selection.collapse),
-                None => creates_soft_selection(action.as_ref()),
-            };
-            if let Some(collapse) = collapse {
-                self.seekell.soft_selection = Some(SeekellSoftSelection {
-                    collapse,
-                    selections: self.seekell_current_selections(cx),
-                });
+            if self.seekell.soft_selection.take().is_some()
+                || creates_soft_selection(action.as_ref())
+            {
+                self.seekell_make_soft(cx);
             }
         }
     }
 
     /// Called before every keystroke is dispatched, with the binding it resolves to.
     ///
-    /// - In a base mode, removes the soft selection unless that command keeps it.
-    /// - In a sub-mode, a Ctrl chord that the sub-mode doesn't bind runs the same key
-    ///   without Ctrl, so the sub-mode's keys work while Ctrl is held.
-    /// - In a sub-mode, any other key that seekell (or the user) doesn't bind there is
-    ///   swallowed and returns to the base mode, like an undefined key after an Emacs
-    ///   prefix. Without this, Zed's default bindings (`ctrl-k` cuts to the line end…)
-    ///   would run.
+    /// - Outside a menu, removes the soft selection unless that command keeps it.
+    /// - In a menu, a Ctrl chord that the menu doesn't bind runs the same key without Ctrl,
+    ///   so the menu's keys work while Ctrl is held.
+    /// - In a menu, any other key that seekell (or the user) doesn't bind there is
+    ///   swallowed and closes the menu, like an undefined key after an Emacs prefix.
+    ///   Without this, Zed's default bindings (`ctrl-k` cuts to the line end…) would run.
     fn seekell_before_keystroke(
         &mut self,
         keystroke_event: &KeystrokeEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_sub_mode = self.mode.is_seekell_sub_mode();
-        let has_soft_selection =
-            self.seekell.soft_selection.is_some() && self.mode.is_seekell_base_mode();
-        if !in_sub_mode && !has_soft_selection {
+        if !self.mode.is_seekell() {
             return;
         }
         let Some(editor) = self.editor() else {
             return;
         };
         if !editor.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        // A jump that wanted to land in META mode is over once another key is typed.
+        if cx
+            .try_global::<SeekellPendingMetaLanding>()
+            .is_some_and(|pending| pending.0)
+        {
+            cx.set_global(SeekellPendingMetaLanding(false));
+        }
+        let in_menu = self.seekell.menu.is_some();
+        if !in_menu && self.seekell.soft_selection.is_none() {
             return;
         }
 
@@ -629,7 +666,7 @@ impl Vim {
         }
         let binding = bindings.first();
 
-        if in_sub_mode {
+        if in_menu {
             if binding.is_some_and(is_seekell_binding) {
                 return;
             }
@@ -642,25 +679,34 @@ impl Vim {
                 && self.active_operator().is_none()
                 && let Some(action) = self.seekell_binding_without_ctrl(keystroke_event, cx)
             {
-                if !keeps_sub_mode_open(action.as_ref()) {
-                    self.seekell_hold_sub_mode(window, cx);
-                }
+                let stays_open = keeps_menu_open(action.as_ref());
                 // Keystroke observers don't see this action, so record it for macros here.
                 Vim::globals(cx).observe_action(action.boxed_clone());
                 window.dispatch_action(action, cx);
+                if !stays_open {
+                    if self.seekell.menu.is_some_and(|open_menu| open_menu.held) {
+                        self.seekell_hold_menu(window, cx);
+                    } else {
+                        self.seekell_close_menu(window, cx);
+                    }
+                }
                 return;
             }
-            self.seekell_return_to_base_mode(window, cx);
+            self.seekell_close_menu(window, cx);
             return;
         }
 
+        if !pending_keystrokes.is_empty() {
+            // The end of a multi-key binding (`cmd-k …`): it acts on the selection.
+            return;
+        }
         let keeps = binding.is_some_and(|binding| keeps_soft_selection(binding.action()));
         if !keeps {
             self.seekell_collapse_soft_selection(window, cx);
         }
     }
 
-    /// The sub-mode's action for a Ctrl chord's key without Ctrl (`ctrl-l` runs `l`).
+    /// The menu's action for a Ctrl chord's key without Ctrl (`ctrl-l` runs `l`).
     fn seekell_binding_without_ctrl(
         &self,
         keystroke_event: &KeystrokeEvent,
@@ -687,37 +733,85 @@ impl Vim {
         Some(binding.action().boxed_clone())
     }
 
-    /// Enters a sub-mode. Entered with Ctrl down (a prefix chord), it stays open only while
-    /// Ctrl is held; entered otherwise (command palette), it runs one command.
-    fn seekell_enter_sub_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        // A replayed macro runs the recorded sub-mode commands directly.
+    /// The open menu's key context name, if a menu is open.
+    pub(crate) fn seekell_menu_name(&self) -> Option<&'static str> {
+        self.seekell.menu.map(|open_menu| open_menu.menu.name())
+    }
+
+    /// Opens a menu. Opened with Ctrl down (a prefix chord), it stays open while Ctrl is
+    /// held; opened otherwise (a plain key in META mode, the command palette), it runs one
+    /// command.
+    fn seekell_open_menu(
+        &mut self,
+        menu: SeekellMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A replayed macro runs the recorded menu commands directly.
         if Vim::globals(cx).replayer.is_some() {
             return;
         }
-        if self.mode.is_seekell_base_mode() {
-            self.seekell.base_mode = Some(self.mode);
+        let held = window.modifiers().control;
+        self.seekell.menu = Some(SeekellOpenMenu {
+            menu,
+            held,
+            lands_in_meta: false,
+        });
+        if held {
+            self.seekell_hold_menu(window, cx);
         }
-        self.switch_mode(mode, true, window, cx);
-        if window.modifiers().control {
-            self.seekell_hold_sub_mode(window, cx);
+        self.sync_vim_settings(window, cx);
+    }
+
+    /// Closes the open menu. A held (Ctrl) menu goes to edit mode; a one-shot menu leaves
+    /// the mode alone.
+    pub(crate) fn seekell_close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open_menu) = self.seekell.menu.take() else {
+            return;
+        };
+        self.seekell_release_hold(cx);
+        if open_menu.held && !open_menu.lands_in_meta {
+            if self.mode != Mode::SeekellEdit {
+                // Replayed macros don't go through the menu, so record the mode change.
+                let globals = Vim::globals(cx);
+                if globals.replayer.is_none()
+                    && let Some(register) = globals.recording_register
+                {
+                    globals
+                        .recordings
+                        .entry(register)
+                        .or_default()
+                        .push(ReplayableAction::Action(
+                            SwitchToSeekellEditMode.boxed_clone(),
+                        ));
+                }
+            }
+            self.seekell_return_to_edit_mode(window, cx);
+        } else {
+            self.sync_vim_settings(window, cx);
         }
     }
 
-    /// Keeps the current sub-mode open until Ctrl is released.
-    fn seekell_hold_sub_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Keeps the open menu open until Ctrl is released.
+    fn seekell_hold_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open_menu) = self.seekell.menu else {
+            return;
+        };
         let holder = cx.entity().downgrade();
-        let held = cx.default_global::<SeekellHeldSubMode>();
+        let held = cx.default_global::<SeekellHeldMenu>();
         if let Some(current) = held.0.as_mut()
             && current.holder == holder
         {
-            current.mode = self.mode;
+            current.menu = open_menu.menu;
+            current.lands_in_meta = open_menu.lands_in_meta;
             return;
         }
         let generation = held.0.as_ref().map_or(0, |current| current.generation + 1);
-        held.0 = Some(HeldSubMode {
-            mode: self.mode,
+        held.0 = Some(HeldMenu {
+            menu: open_menu.menu,
             holder,
             generation,
+            lands_in_meta: open_menu.lands_in_meta,
         });
         window
             .spawn(cx, async move |cx| {
@@ -725,7 +819,7 @@ impl Vim {
                     cx.background_executor().timer(HOLD_POLL_INTERVAL).await;
                     let still_held = cx.update(|window, cx| {
                         let is_current = cx
-                            .try_global::<SeekellHeldSubMode>()
+                            .try_global::<SeekellHeldMenu>()
                             .and_then(|held| held.0.as_ref())
                             .is_some_and(|held| held.generation == generation);
                         if !is_current {
@@ -734,7 +828,7 @@ impl Vim {
                         if window.modifiers().control {
                             return true;
                         }
-                        release_held_sub_mode(window, cx);
+                        release_held_menu(window, cx);
                         false
                     });
                     if !still_held.log_err().unwrap_or(false) {
@@ -745,39 +839,54 @@ impl Vim {
             .detach();
     }
 
-    /// Stops holding this editor's sub-mode open (Escape, review mode).
+    /// Stops holding this editor's menu open.
     fn seekell_release_hold(&mut self, cx: &mut Context<Self>) {
         let holder = cx.entity().downgrade();
-        if let Some(held) = cx.try_global::<SeekellHeldSubMode>()
+        if let Some(held) = cx.try_global::<SeekellHeldMenu>()
             && held.0.as_ref().is_some_and(|held| held.holder == holder)
         {
-            cx.global_mut::<SeekellHeldSubMode>().0 = None;
+            cx.global_mut::<SeekellHeldMenu>().0 = None;
         }
     }
 
-    /// Focus moved here. If a sub-mode is held, continue it in this editor.
+    /// Focus moved here. If a menu is held, continue it in this editor.
+    /// If a jump asked to land in META mode, this is the editor it focused.
     pub(crate) fn seekell_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.mode.is_seekell_base_mode() || !window.modifiers().control {
+        if cx
+            .try_global::<SeekellPendingMetaLanding>()
+            .is_some_and(|pending| pending.0)
+        {
+            cx.set_global(SeekellPendingMetaLanding(false));
+            self.clear_operator(window, cx);
+            self.switch_mode(Mode::SeekellMeta, true, window, cx);
+        }
+        if self.seekell.menu.is_some() || !window.modifiers().control {
             return;
         }
-        let Some(mode) = cx
-            .try_global::<SeekellHeldSubMode>()
+        let Some((menu, lands_in_meta)) = cx
+            .try_global::<SeekellHeldMenu>()
             .and_then(|held| held.0.as_ref())
-            .map(|held| held.mode)
+            .map(|held| (held.menu, held.lands_in_meta))
         else {
             return;
         };
-        self.seekell_enter_sub_mode(mode, window, cx);
-        let holder = cx.entity().downgrade();
-        if let Some(held) = cx.global_mut::<SeekellHeldSubMode>().0.as_mut() {
-            held.holder = holder;
+        self.seekell_open_menu(menu, window, cx);
+        if let Some(open_menu) = self.seekell.menu.as_mut() {
+            open_menu.lands_in_meta = lands_in_meta;
         }
+        self.seekell_hold_menu(window, cx);
     }
 
-    /// Focus left this editor: a sub-mode only makes sense in the focused editor.
+    /// Focus left this editor: a menu only makes sense in the focused editor.
     pub(crate) fn seekell_blurred(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode.is_seekell_sub_mode() {
-            self.seekell_return_to_base_mode(window, cx);
+        let Some(open_menu) = self.seekell.menu.take() else {
+            return;
+        };
+        // The hold moves on with focus; this editor just leaves the menu.
+        if open_menu.held && !open_menu.lands_in_meta {
+            self.seekell_return_to_edit_mode(window, cx);
+        } else {
+            self.sync_vim_settings(window, cx);
         }
     }
 
@@ -789,9 +898,8 @@ impl Vim {
     }
 
     /// Marks the selections the current command just made as soft.
-    fn seekell_make_soft(&mut self, collapse: SoftSelectionCollapse, cx: &mut Context<Self>) {
+    fn seekell_make_soft(&mut self, cx: &mut Context<Self>) {
         self.seekell.soft_selection = Some(SeekellSoftSelection {
-            collapse,
             selections: self.seekell_current_selections(cx),
         });
     }
@@ -806,39 +914,29 @@ impl Vim {
     }
 
     fn seekell_collapse_soft_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(soft_selection) = self.seekell_take_soft_selection(cx) else {
+        if self.seekell_take_soft_selection(cx).is_none() {
             return;
-        };
-        self.seekell_collapse_selections(soft_selection.collapse, window, cx);
+        }
+        self.seekell_collapse_selections(window, cx);
         let globals = Vim::globals(cx);
         if globals.replayer.is_none()
             && let Some(register) = globals.recording_register
         {
-            let action = SeekellCollapseSoftSelection {
-                to_end: soft_selection.collapse == SoftSelectionCollapse::End,
-            };
             globals
                 .recordings
                 .entry(register)
                 .or_default()
-                .push(ReplayableAction::Action(action.boxed_clone()));
+                .push(ReplayableAction::Action(
+                    SeekellCollapseSoftSelection.boxed_clone(),
+                ));
         }
     }
 
-    fn seekell_collapse_selections(
-        &mut self,
-        collapse: SoftSelectionCollapse,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn seekell_collapse_selections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_editor(cx, |_, editor, cx| {
             editor.change_selections(SelectionEffects::no_scroll(), window, cx, |s| {
                 s.move_with(&mut |_, selection| {
-                    let point = match collapse {
-                        SoftSelectionCollapse::End => selection.end,
-                        SoftSelectionCollapse::Head => selection.head(),
-                    };
-                    selection.collapse_to(point, SelectionGoal::None);
+                    selection.collapse_to(selection.head(), SelectionGoal::None);
                 });
             });
         });
@@ -880,7 +978,7 @@ impl Vim {
         }
     }
 
-    /// Review mode's block cursor covers the character after the cursor position: "before"
+    /// META mode's block cursor covers the character after the cursor position: "before"
     /// keeps the position, "after" moves past that character (but not past the line end).
     /// A selection collapses to its start or end instead.
     fn seekell_edit_beside_cursor(
@@ -950,11 +1048,6 @@ impl Vim {
         let Some(register) = globals.last_recorded_register else {
             return;
         };
-        // The macro runs from the base mode it was recorded in, not from a sub-mode.
-        if self.mode.is_seekell_sub_mode() {
-            self.seekell_release_hold(cx);
-            self.seekell_return_to_base_mode(window, cx);
-        }
         self.replay_register(register, window, cx);
     }
 
@@ -993,18 +1086,26 @@ impl Vim {
         });
     }
 
+    /// Switches to META mode. In a held menu, releasing Ctrl then stays in META mode.
+    fn seekell_enter_meta_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open_menu) = self.seekell.menu.as_mut()
+            && open_menu.held
+        {
+            open_menu.lands_in_meta = true;
+            self.seekell_hold_menu(window, cx);
+        }
+        // Clears a pending jump, including its labels.
+        self.clear_operator(window, cx);
+        self.switch_mode(Mode::SeekellMeta, true, window, cx);
+    }
+
     fn seekell_return_to_edit_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.seekell_release_hold(cx);
+        if self.seekell.menu.take().is_some() {
+            self.seekell_release_hold(cx);
+        }
         // Clears a pending jump, including its labels.
         self.clear_operator(window, cx);
         self.switch_mode(Mode::SeekellEdit, true, window, cx);
-    }
-
-    /// Leaves a sub-mode for the base mode (edit or review) it was entered from.
-    fn seekell_return_to_base_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_operator(window, cx);
-        let base_mode = self.seekell.base_mode.take().unwrap_or(Mode::SeekellEdit);
-        self.switch_mode(base_mode, true, window, cx);
     }
 
     /// Replaces every selection with a fresh one from its head to `target(head)`.
@@ -1022,26 +1123,7 @@ impl Vim {
                 });
             });
         });
-        self.seekell_make_soft(SoftSelectionCollapse::End, cx);
-    }
-
-    fn seekell_select_line(
-        &mut self,
-        _: &SeekellSelectLine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.update_editor(cx, |_, editor, cx| {
-            editor.change_selections(SelectionEffects::default(), window, cx, |s| {
-                s.move_with(&mut |map, selection| {
-                    let row = selection.head().to_point(map).row;
-                    let start = Point::new(row, 0).to_display_point(map);
-                    let end = Point::new(row, buffer_line_len(map, row)).to_display_point(map);
-                    selection.set_head_tail(end, start, SelectionGoal::None);
-                });
-            });
-        });
-        self.seekell_make_soft(SoftSelectionCollapse::End, cx);
+        self.seekell_make_soft(cx);
     }
 
     fn seekell_select_to_line_end(
@@ -1072,7 +1154,7 @@ impl Vim {
                 });
             });
         });
-        self.seekell_make_soft(SoftSelectionCollapse::Head, cx);
+        self.seekell_make_soft(cx);
     }
 
     fn seekell_select_to_line_start(
@@ -1107,7 +1189,7 @@ impl Vim {
                 });
             });
         });
-        self.seekell_make_soft(SoftSelectionCollapse::Head, cx);
+        self.seekell_make_soft(cx);
     }
 
     fn seekell_collapse_selection(
@@ -1141,7 +1223,7 @@ impl Vim {
         };
 
         if data.labels.is_empty() {
-            self.seekell_return_to_base_mode(window, cx);
+            self.seekell_close_menu(window, cx);
             return;
         }
 
@@ -1179,8 +1261,8 @@ impl Vim {
         .is_some()
     }
 
-    /// Handles one typed label character. A wrong character cancels the jump.
-    /// Either way, a finished jump returns to the base mode.
+    /// Handles one typed label character. A wrong character cancels the jump. Either way,
+    /// a finished jump closes the menu it was started from.
     pub(crate) fn handle_seekell_jump_input(
         &mut self,
         operator: Operator,
@@ -1216,7 +1298,7 @@ impl Vim {
                 );
             } else {
                 self.clear_seekell_jump_ui(cx);
-                self.seekell_return_to_base_mode(window, cx);
+                self.seekell_close_menu(window, cx);
             }
             return;
         };
@@ -1226,7 +1308,7 @@ impl Vim {
                 && label.label[1].eq_ignore_ascii_case(&input)
         });
         self.clear_seekell_jump_ui(cx);
-        self.seekell_return_to_base_mode(window, cx);
+        self.seekell_close_menu(window, cx);
         if let Some(target) = target {
             self.seekell_jump_to_target(target.range, kind, window, cx);
         }
@@ -1239,34 +1321,30 @@ impl Vim {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let collapse = self.update_editor(cx, |_, editor, cx| {
+        let jumped = self.update_editor(cx, |_, editor, cx| {
             let snapshot = editor.display_snapshot(cx);
             let buffer = snapshot.buffer_snapshot();
             let target_start = target.start.to_offset(buffer);
             let target_end = target.end.to_offset(buffer);
-            let (range, collapse) = match kind {
-                SeekellJumpKind::SelectWord => {
-                    (target_start..target_end, SoftSelectionCollapse::End)
-                }
+            let range = match kind {
+                SeekellJumpKind::SelectWord => target_start..target_end,
                 SeekellJumpKind::SelectFromCursor => {
                     let head = editor
                         .selections
                         .newest::<MultiBufferOffset>(&snapshot)
                         .head();
                     // Forward jumps include the target word, backward jumps start at it.
-                    let range = if target_start >= head {
+                    if target_start >= head {
                         head..target_end
                     } else {
                         head..target_start
-                    };
-                    (range, SoftSelectionCollapse::Head)
+                    }
                 }
             };
             editor.change_selections(Default::default(), window, cx, |s| s.select_ranges([range]));
-            collapse
         });
-        if let Some(collapse) = collapse {
-            self.seekell_make_soft(collapse, cx);
+        if jumped.is_some() {
+            self.seekell_make_soft(cx);
         }
     }
 
@@ -2014,33 +2092,15 @@ mod test {
     }
 
     #[gpui::test]
-    async fn test_sub_modes_enter_and_escape(cx: &mut gpui::TestAppContext) {
+    async fn test_menu_swallows_unbound_keys(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        for (keys, mode) in [
-            ("ctrl-g", Mode::SeekellGoto),
-            ("ctrl-o", Mode::SeekellWindow),
-            ("ctrl-x", Mode::SeekellCommand),
-        ] {
-            cx.set_state("abˇc", Mode::SeekellEdit);
-            cx.simulate_keystrokes(keys);
-            assert_eq!(cx.mode(), mode, "after {keys}");
-            assert_cursor_shape(&mut cx, CursorShape::Hollow);
-
-            cx.simulate_keystrokes("escape");
-            cx.assert_state("abˇc", Mode::SeekellEdit);
-            assert_cursor_shape(&mut cx, CursorShape::Bar);
-        }
-    }
-
-    #[gpui::test]
-    async fn test_sub_mode_swallows_unbound_keys(cx: &mut gpui::TestAppContext) {
-        let mut cx = seekell_context(cx).await;
-        // Keys that no sub-mode binds, with or without Ctrl. Zed's default `ctrl-k` (cut to
-        // line end) and `ctrl-h` (backspace) must not run.
+        // Keys that no menu binds, with or without Ctrl. Zed's default `ctrl-k` (cut to
+        // line end) and `ctrl-h` (backspace) must not run, and `u` is not typed.
         for (prefix, keys) in [
             ("ctrl-g", ["u", "ctrl-k", "ctrl-h"]),
             ("ctrl-o", ["u", "ctrl-u", "ctrl-u"]),
             ("ctrl-x", ["u", "ctrl-k", "ctrl-u"]),
+            ("ctrl-t", ["j", "ctrl-k", "ctrl-h"]),
         ] {
             for key in keys {
                 cx.set_state("abˇc def", Mode::SeekellEdit);
@@ -2048,114 +2108,174 @@ mod test {
                 cx.assert_state("abˇc def", Mode::SeekellEdit);
             }
 
-            // Back in edit mode, keys work normally again.
+            // The menu is closed: keys type again.
             cx.simulate_keystrokes("x");
             cx.assert_state("abxˇc def", Mode::SeekellEdit);
         }
     }
 
     #[gpui::test]
-    async fn test_review_mode_runs_commands_without_typing(cx: &mut gpui::TestAppContext) {
+    async fn test_holding_ctrl_keeps_menu_open(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwˇo\nthree", Mode::SeekellReview);
+        cx.set_state("one\ntwˇo\nthree", Mode::SeekellMeta);
+        cx.simulate_modifiers_change(Modifiers::control());
+        // ctrl-e and ctrl-s run the goto menu's `e` and `s`, and the menu stays open.
+        cx.simulate_keystrokes("ctrl-g ctrl-e");
+        cx.assert_state("one\ntwo\nthreeˇ", Mode::SeekellMeta);
+        cx.simulate_keystrokes("ctrl-s");
+        cx.assert_state("ˇone\ntwo\nthree", Mode::SeekellMeta);
+        // A Ctrl chord the menu binds itself (toggle comments) also keeps it open.
+        cx.simulate_keystrokes("ctrl-c ctrl-e");
+        cx.assert_state("// one\ntwo\nthreeˇ", Mode::SeekellMeta);
+
+        // Releasing Ctrl closes the menu. A jump ran in it, so it stays in META mode.
+        release_ctrl(&mut cx);
+        assert_eq!(cx.mode(), Mode::SeekellMeta);
+        assert_cursor_shape(&mut cx, CursorShape::Block);
+        cx.simulate_keystrokes("ctrl-l x");
+        cx.assert_state("// one\ntwo\nthreexˇ", Mode::SeekellEdit);
+    }
+
+    #[gpui::test]
+    async fn test_releasing_ctrl_after_a_command_goes_to_edit_mode(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut cx = seekell_context(cx).await;
+        // A command that isn't a jump: releasing Ctrl goes to edit mode, even from META.
+        cx.set_state("ˇone two", Mode::SeekellMeta);
+        cx.simulate_modifiers_change(Modifiers::control());
+        cx.simulate_keystrokes("ctrl-t ctrl-u");
+        release_ctrl(&mut cx);
+        cx.assert_state("«ONEˇ» two", Mode::SeekellEdit);
+    }
+
+    #[gpui::test]
+    async fn test_releasing_ctrl_without_a_command(cx: &mut gpui::TestAppContext) {
+        let mut cx = seekell_context(cx).await;
+        for mode in [Mode::SeekellEdit, Mode::SeekellMeta] {
+            cx.set_state("one\ntwˇo", mode);
+            cx.simulate_modifiers_change(Modifiers::control());
+            cx.simulate_keystrokes("ctrl-o");
+            release_ctrl(&mut cx);
+            cx.assert_state("one\ntwˇo", Mode::SeekellEdit);
+            // Plain keys type again: the menu is closed.
+            cx.simulate_keystrokes("l");
+            cx.assert_state("one\ntwlˇo", Mode::SeekellEdit);
+        }
+    }
+
+    #[gpui::test]
+    async fn test_jump_label_typed_after_releasing_ctrl(cx: &mut gpui::TestAppContext) {
+        let mut cx = seekell_context(cx).await;
+        cx.set_state("ˇone two three", Mode::SeekellMeta);
+        cx.simulate_modifiers_change(Modifiers::control());
+        cx.simulate_keystrokes("ctrl-g ctrl-w");
+        release_ctrl(&mut cx);
+        // The jump still waits for its label, then the Ctrl menu ends in edit mode.
+        type_jump_label(&mut cx, "two");
+        cx.assert_state("one «twoˇ» three", Mode::SeekellEdit);
+    }
+
+    #[gpui::test]
+    async fn test_meta_mode_runs_commands_without_typing(cx: &mut gpui::TestAppContext) {
+        let mut cx = seekell_context(cx).await;
+        cx.set_state("one\ntwˇo\nthree", Mode::SeekellMeta);
         // Unbound plain keys and editing keys are not typed.
         cx.simulate_keystrokes("z space enter backspace");
-        cx.assert_state("one\ntwˇo\nthree", Mode::SeekellReview);
+        cx.assert_state("one\ntwˇo\nthree", Mode::SeekellMeta);
 
         cx.simulate_keystrokes("alt-k");
-        cx.assert_state("twˇo\none\nthree", Mode::SeekellReview);
+        cx.assert_state("twˇo\none\nthree", Mode::SeekellMeta);
         cx.simulate_keystrokes("alt-j l");
-        cx.assert_state("one\ntwoˇ\nthree", Mode::SeekellReview);
+        cx.assert_state("one\ntwoˇ\nthree", Mode::SeekellMeta);
 
         // Ctrl chords that don't start typing work as in edit mode.
         cx.simulate_keystrokes("ctrl-w");
-        cx.assert_state("one\ntwo«\nthreeˇ»", Mode::SeekellReview);
+        cx.assert_state("one\ntwo«\nthreeˇ»", Mode::SeekellMeta);
 
         // `i` and escape go to edit mode, ctrl-r comes back.
         cx.simulate_keystrokes("i");
         assert_eq!(cx.mode(), Mode::SeekellEdit);
         assert_cursor_shape(&mut cx, CursorShape::Bar);
         cx.simulate_keystrokes("ctrl-r");
-        assert_eq!(cx.mode(), Mode::SeekellReview);
+        assert_eq!(cx.mode(), Mode::SeekellMeta);
         assert_cursor_shape(&mut cx, CursorShape::Block);
         cx.simulate_keystrokes("escape");
         assert_eq!(cx.mode(), Mode::SeekellEdit);
     }
 
     #[gpui::test]
-    async fn test_review_mode_line_commands_keep_soft_selection(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_line_commands_keep_soft_selection(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwo\nthrˇee", Mode::SeekellReview);
+        cx.set_state("one\ntwo\nthrˇee", Mode::SeekellMeta);
         // Select two lines, then move both up.
         cx.simulate_keystrokes("a a");
-        cx.assert_state("one\n«ˇtwo\nthr»ee", Mode::SeekellReview);
+        cx.assert_state("one\n«ˇtwo\nthr»ee", Mode::SeekellMeta);
         cx.simulate_keystrokes("alt-k");
-        cx.assert_state("«ˇtwo\nthr»ee\none", Mode::SeekellReview);
+        cx.assert_state("«ˇtwo\nthr»ee\none", Mode::SeekellMeta);
         // Still soft: the next other command removes it (leaving the cursor at its head).
         cx.simulate_keystrokes("j");
-        cx.assert_state("two\nˇthree\none", Mode::SeekellReview);
+        cx.assert_state("two\nˇthree\none", Mode::SeekellMeta);
     }
 
     #[gpui::test]
-    async fn test_sub_mode_returns_to_review_mode(cx: &mut gpui::TestAppContext) {
+    async fn test_plain_menus_stay_in_meta_mode(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwˇo", Mode::SeekellReview);
-        cx.simulate_keystrokes("ctrl-g s");
-        cx.assert_state("ˇone\ntwo", Mode::SeekellReview);
-        // An unbound key also returns to review mode.
-        cx.simulate_keystrokes("ctrl-o u");
-        assert_eq!(cx.mode(), Mode::SeekellReview);
+        cx.set_state("one\ntwˇo", Mode::SeekellMeta);
+        cx.simulate_keystrokes("g s");
+        cx.assert_state("ˇone\ntwo", Mode::SeekellMeta);
+        cx.simulate_keystrokes("g e");
+        cx.assert_state("one\ntwoˇ", Mode::SeekellMeta);
+        // `a` selects to the line start (soft), the transform menu acts on it.
+        cx.simulate_keystrokes("a a t u");
+        cx.assert_state("«ˇONE\nTWO»", Mode::SeekellMeta);
+        assert_cursor_shape(&mut cx, CursorShape::Block);
+        // A plain menu runs one command: `j` moves again.
+        cx.simulate_keystrokes("g s j");
+        cx.assert_state("ONE\nˇTWO", Mode::SeekellMeta);
+        // A key the menu doesn't bind closes it, staying in META mode.
+        cx.simulate_keystrokes("o u");
+        cx.assert_state("ONE\nˇTWO", Mode::SeekellMeta);
         // Escape always goes to edit mode.
-        cx.simulate_keystrokes("ctrl-g escape");
+        cx.simulate_keystrokes("x escape");
         assert_eq!(cx.mode(), Mode::SeekellEdit);
     }
 
     #[gpui::test]
-    async fn test_holding_ctrl_keeps_sub_mode_open(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_ctrl_line_selection_starts_typing(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwˇo\nthree", Mode::SeekellReview);
-        cx.simulate_modifiers_change(Modifiers::control());
-        // ctrl-e and ctrl-s run goto mode's `e` and `s`, and goto mode stays open.
-        cx.simulate_keystrokes("ctrl-g ctrl-e");
-        cx.assert_state("one\ntwo\nthreeˇ", Mode::SeekellGoto);
-        cx.simulate_keystrokes("ctrl-s");
-        cx.assert_state("ˇone\ntwo\nthree", Mode::SeekellGoto);
-        // A Ctrl chord goto mode binds itself (toggle comments) also keeps it open.
-        cx.simulate_keystrokes("ctrl-c");
-        assert_eq!(cx.mode(), Mode::SeekellGoto);
+        cx.set_state("ˇfoo bar", Mode::SeekellMeta);
+        cx.simulate_keystrokes("e");
+        cx.assert_state("«foo barˇ»", Mode::SeekellMeta);
+        cx.set_state("ˇfoo bar", Mode::SeekellMeta);
+        cx.simulate_keystrokes("ctrl-e");
+        cx.assert_state("«foo barˇ»", Mode::SeekellEdit);
+        // The selection is soft: typing deselects.
+        cx.simulate_keystrokes("x");
+        cx.assert_state("foo barxˇ", Mode::SeekellEdit);
 
-        release_ctrl(&mut cx);
-        assert_eq!(cx.mode(), Mode::SeekellReview);
-        assert_cursor_shape(&mut cx, CursorShape::Block);
+        // With a selection, ctrl-e / ctrl-a extend it and stay in META mode.
+        cx.set_state("o«neˇ»\ntwo\nthree", Mode::SeekellMeta);
+        cx.simulate_keystrokes("ctrl-e");
+        cx.assert_state("o«ne\ntwoˇ»\nthree", Mode::SeekellMeta);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.assert_state("«ˇone\ntwo»\nthree", Mode::SeekellMeta);
     }
 
     #[gpui::test]
-    async fn test_releasing_ctrl_leaves_sub_mode(cx: &mut gpui::TestAppContext) {
+    async fn test_jump_in_meta_mode(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwˇo\nthree", Mode::SeekellEdit);
-        cx.simulate_modifiers_change(Modifiers::control());
-        cx.simulate_keystrokes("ctrl-g");
-        assert_eq!(cx.mode(), Mode::SeekellGoto);
-        release_ctrl(&mut cx);
-        cx.assert_state("one\ntwˇo\nthree", Mode::SeekellEdit);
-    }
-
-    #[gpui::test]
-    async fn test_jump_label_typed_after_releasing_ctrl(cx: &mut gpui::TestAppContext) {
-        let mut cx = seekell_context(cx).await;
-        cx.set_state("ˇone two three", Mode::SeekellReview);
-        cx.simulate_modifiers_change(Modifiers::control());
-        cx.simulate_keystrokes("ctrl-g ctrl-w");
-        release_ctrl(&mut cx);
-        // The jump still waits for its label.
+        cx.set_state("ˇone two three", Mode::SeekellMeta);
+        cx.simulate_keystrokes("g w");
         type_jump_label(&mut cx, "two");
-        cx.assert_state("one «twoˇ» three", Mode::SeekellReview);
+        cx.assert_state("one «twoˇ» three", Mode::SeekellMeta);
     }
 
     #[gpui::test]
     async fn test_keep_newest_selection(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
         cx.set_state("ˇfoo\nbar\nbaz", Mode::SeekellEdit);
+        // Adding cursors stays in edit mode.
         cx.simulate_keystrokes("ctrl-c ctrl-c");
         cx.assert_state("ˇfoo\nˇbar\nˇbaz", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-,");
@@ -2163,80 +2283,76 @@ mod test {
     }
 
     #[gpui::test]
-    async fn test_review_mode_shift_movement_extends_selection(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_shift_movement_extends_selection(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("aˇbc\ndef", Mode::SeekellReview);
+        cx.set_state("aˇbc\ndef", Mode::SeekellMeta);
         cx.simulate_keystrokes("shift-l shift-l");
-        cx.assert_state("a«bcˇ»\ndef", Mode::SeekellReview);
+        cx.assert_state("a«bcˇ»\ndef", Mode::SeekellMeta);
         cx.simulate_keystrokes("shift-j");
-        cx.assert_state("a«bc\ndefˇ»", Mode::SeekellReview);
+        cx.assert_state("a«bc\ndefˇ»", Mode::SeekellMeta);
         // Soft: plain movement removes it first, leaving the cursor at its head.
         cx.simulate_keystrokes("h");
-        cx.assert_state("abc\ndeˇf", Mode::SeekellReview);
+        cx.assert_state("abc\ndeˇf", Mode::SeekellMeta);
     }
 
     #[gpui::test]
-    async fn test_review_mode_ctrl_movement_starts_typing(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_ctrl_movement_starts_typing(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
         // ctrl-h types before the block cursor, ctrl-l after it.
-        cx.set_state("aˇbc", Mode::SeekellReview);
+        cx.set_state("aˇbc", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-h");
         cx.assert_state("aˇbc", Mode::SeekellEdit);
-        cx.set_state("aˇbc", Mode::SeekellReview);
+        cx.set_state("aˇbc", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-l");
         cx.assert_state("abˇc", Mode::SeekellEdit);
         // Not past the end of the line.
-        cx.set_state("abcˇ\ndef", Mode::SeekellReview);
+        cx.set_state("abcˇ\ndef", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-l");
         cx.assert_state("abcˇ\ndef", Mode::SeekellEdit);
         // With a selection: its start or its end.
-        cx.set_state("ˇfoo bar", Mode::SeekellReview);
+        cx.set_state("ˇfoo bar", Mode::SeekellMeta);
         cx.simulate_keystrokes("w ctrl-h");
         cx.assert_state("ˇfoo bar", Mode::SeekellEdit);
-        cx.set_state("ˇfoo bar", Mode::SeekellReview);
+        cx.set_state("ˇfoo bar", Mode::SeekellMeta);
         cx.simulate_keystrokes("w ctrl-l");
         cx.assert_state("fooˇ bar", Mode::SeekellEdit);
         // ctrl-j / ctrl-k move first.
-        cx.set_state("aˇbc\ndef", Mode::SeekellReview);
+        cx.set_state("aˇbc\ndef", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-j");
         cx.assert_state("abc\ndˇef", Mode::SeekellEdit);
-        cx.set_state("abc\ndˇef", Mode::SeekellReview);
+        cx.set_state("abc\ndˇef", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-k");
         cx.assert_state("aˇbc\ndef", Mode::SeekellEdit);
     }
 
     #[gpui::test]
-    async fn test_review_mode_commands_that_start_typing(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_commands_that_start_typing(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("foˇo\nbar", Mode::SeekellReview);
-        cx.simulate_keystrokes("o");
-        cx.assert_state("foo\nˇ\nbar", Mode::SeekellEdit);
-
-        cx.set_state("  foˇo", Mode::SeekellReview);
+        cx.set_state("  foˇo", Mode::SeekellMeta);
         cx.simulate_keystrokes("shift-a");
         cx.assert_state("  fooˇ", Mode::SeekellEdit);
-        cx.set_state("  foˇo", Mode::SeekellReview);
+        cx.set_state("  foˇo", Mode::SeekellMeta);
         cx.simulate_keystrokes("shift-i");
         cx.assert_state("  ˇfoo", Mode::SeekellEdit);
 
         // ctrl-d cuts the soft selection and starts typing.
-        cx.set_state("ˇfoo bar", Mode::SeekellReview);
+        cx.set_state("ˇfoo bar", Mode::SeekellMeta);
         cx.simulate_keystrokes("w ctrl-d");
         cx.assert_state("ˇ bar", Mode::SeekellEdit);
     }
 
     #[gpui::test]
-    async fn test_review_mode_syntax_siblings(cx: &mut gpui::TestAppContext) {
+    async fn test_meta_mode_syntax_siblings(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        cx.set_state("fn f() { foo(bˇar, baz) }", Mode::SeekellReview);
+        cx.set_state("fn f() { foo(bˇar, baz) }", Mode::SeekellMeta);
         // The comma is a sibling too.
         cx.simulate_keystrokes("+ ] ]");
-        cx.assert_state("fn f() { foo(bar, «ˇbaz») }", Mode::SeekellReview);
+        cx.assert_state("fn f() { foo(bar, «ˇbaz») }", Mode::SeekellMeta);
         cx.simulate_keystrokes("[ [");
-        cx.assert_state("fn f() { foo(«ˇbar», baz) }", Mode::SeekellReview);
-        // Soft: the next command removes it (collapsing to its end) before moving.
+        cx.assert_state("fn f() { foo(«ˇbar», baz) }", Mode::SeekellMeta);
+        // Soft: the next command removes it (collapsing to the cursor) before moving.
         cx.simulate_keystrokes("l");
-        cx.assert_state("fn f() { foo(bar,ˇ baz) }", Mode::SeekellReview);
+        cx.assert_state("fn f() { foo(bˇar, baz) }", Mode::SeekellMeta);
     }
 
     #[gpui::test]
@@ -2248,9 +2364,16 @@ mod test {
         cx.simulate_keystrokes("ctrl-t c");
         cx.assert_state("«fooBarˇ» x", Mode::SeekellEdit);
 
-        cx.set_state("«c\nb\naˇ»", Mode::SeekellReview);
+        // A menu command acts on a soft selection.
+        cx.set_state("ˇfoo bar", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-w ctrl-t u");
+        cx.assert_state("«FOOˇ» bar", Mode::SeekellEdit);
+
+        cx.set_state("«c\nb\naˇ»", Mode::SeekellMeta);
         cx.simulate_keystrokes("ctrl-t o");
-        cx.assert_state("«a\nb\ncˇ»", Mode::SeekellReview);
+        cx.assert_state("«a\nb\ncˇ»", Mode::SeekellMeta);
+        cx.simulate_keystrokes("t r");
+        cx.assert_state("«c\nb\naˇ»", Mode::SeekellMeta);
     }
 
     #[gpui::test]
@@ -2274,15 +2397,21 @@ mod test {
     async fn test_expand_and_shrink_selection(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
         cx.set_state("fn f() { foo(bˇar, baz) }", Mode::SeekellEdit);
+        // Expanding stays in edit mode; in META mode, + and - continue.
         cx.simulate_keystrokes("alt-k");
         cx.assert_state("fn f() { foo(«ˇbar», baz) }", Mode::SeekellEdit);
-        cx.simulate_keystrokes("alt-k");
-        cx.assert_state("fn f() { foo«ˇ(bar, baz)» }", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-r +");
+        cx.assert_state("fn f() { foo«ˇ(bar, baz)» }", Mode::SeekellMeta);
+        cx.simulate_keystrokes("-");
+        cx.assert_state("fn f() { foo(«ˇbar», baz) }", Mode::SeekellMeta);
+        // The selection is soft: other commands remove it, at the cursor.
+        cx.simulate_keystrokes("l");
+        cx.assert_state("fn f() { foo(bˇar, baz) }", Mode::SeekellMeta);
+
+        // Shrinking stays in edit mode.
+        cx.set_state("fn f() { foo«ˇ(bar, baz)» }", Mode::SeekellEdit);
         cx.simulate_keystrokes("alt-j");
-        cx.assert_state("fn f() { foo(«ˇbar», baz) }", Mode::SeekellEdit);
-        // The selection is soft: typing deselects.
-        cx.simulate_keystrokes("x");
-        cx.assert_state("fn f() { foo(barxˇ, baz) }", Mode::SeekellEdit);
+        assert_eq!(cx.mode(), Mode::SeekellEdit);
     }
 
     #[gpui::test]
@@ -2291,6 +2420,7 @@ mod test {
         cx.set_state("ˇfoo bar foo", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-w alt-n");
         cx.assert_state("«fooˇ» bar «fooˇ»", Mode::SeekellEdit);
+        // Typing deselects and types at every cursor.
         cx.simulate_keystrokes("x");
         cx.assert_state("fooxˇ bar fooxˇ", Mode::SeekellEdit);
     }
@@ -2304,6 +2434,7 @@ mod test {
         cx.simulate_keystrokes("ctrl-s o n e");
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         cx.assert_state("«oneˇ» two «oneˇ»\none", Mode::SeekellEdit);
 
         // Without a selection, ctrl-s does nothing (typing goes to the buffer).
@@ -2331,6 +2462,7 @@ mod test {
         cx.set_state("ˇone two three", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-g v");
         type_jump_label(&mut cx, "two");
+        // Stays in edit mode.
         cx.assert_state("«one twoˇ» three", Mode::SeekellEdit);
         // Soft: typing deselects, leaving the cursor at the target.
         cx.simulate_keystrokes("x");
@@ -2344,18 +2476,24 @@ mod test {
     }
 
     #[gpui::test]
-    async fn test_goto_commands_return_to_edit_mode(cx: &mut gpui::TestAppContext) {
+    async fn test_goto_jumps_land_in_meta_mode(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
         cx.set_state("one\ntwˇo\nthree", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-g s");
-        cx.assert_state("ˇone\ntwo\nthree", Mode::SeekellEdit);
+        cx.assert_state("ˇone\ntwo\nthree", Mode::SeekellMeta);
+        assert_cursor_shape(&mut cx, CursorShape::Block);
 
-        cx.simulate_keystrokes("ctrl-g e");
-        cx.assert_state("one\ntwo\nthreeˇ", Mode::SeekellEdit);
+        cx.simulate_keystrokes("g e");
+        cx.assert_state("one\ntwo\nthreeˇ", Mode::SeekellMeta);
 
-        // Back in edit mode, typing inserts again.
-        cx.simulate_keystrokes("x");
-        cx.assert_state("one\ntwo\nthreexˇ", Mode::SeekellEdit);
+        // Matching bracket.
+        cx.set_state("fn f() ˇ{ x }", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-g m");
+        cx.assert_state("fn f() { x }ˇ", Mode::SeekellMeta);
+
+        // Escape in the menu still goes to edit mode.
+        cx.simulate_keystrokes("g escape x");
+        cx.assert_state("fn f() { x }xˇ", Mode::SeekellEdit);
     }
 
     #[gpui::test]
@@ -2396,21 +2534,39 @@ mod test {
     }
 
     #[gpui::test]
-    async fn test_select_line(cx: &mut gpui::TestAppContext) {
-        let mut cx = seekell_context(cx).await;
-        cx.set_state("one\ntwˇo\nthree", Mode::SeekellEdit);
-        cx.simulate_keystrokes("alt-l");
-        cx.assert_state("one\n«twoˇ»\nthree", Mode::SeekellEdit);
-    }
-
-    #[gpui::test]
     async fn test_select_to_line_end(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
         cx.set_state("oˇne\ntwo\nthree", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-e");
         cx.assert_state("o«neˇ»\ntwo\nthree", Mode::SeekellEdit);
+        // Repeating it extends the selection, still in edit mode.
         cx.simulate_keystrokes("ctrl-e");
         cx.assert_state("o«ne\ntwoˇ»\nthree", Mode::SeekellEdit);
+    }
+
+    #[gpui::test]
+    async fn test_line_start_then_end_stays_in_edit_mode(cx: &mut gpui::TestAppContext) {
+        let mut cx = seekell_context(cx).await;
+        cx.set_state("  foo bˇar\nbaz", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-a");
+        cx.assert_state("  «ˇfoo b»ar\nbaz", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-e");
+        cx.assert_state("  «foo barˇ»\nbaz", Mode::SeekellEdit);
+    }
+
+    #[gpui::test]
+    async fn test_ctrl_shift_movement_extends_selection(cx: &mut gpui::TestAppContext) {
+        let mut cx = seekell_context(cx).await;
+        cx.set_state("aˇbc\ndef", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-shift-l");
+        cx.assert_state("a«bˇ»c\ndef", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-shift-l ctrl-shift-j");
+        cx.assert_state("a«bc\ndefˇ»", Mode::SeekellEdit);
+        cx.simulate_keystrokes("ctrl-shift-h ctrl-shift-k");
+        cx.assert_state("a«bˇ»c\ndef", Mode::SeekellEdit);
+        // Soft, like shift-h/j/k/l: typing deselects first.
+        cx.simulate_keystrokes("x");
+        cx.assert_state("abxˇc\ndef", Mode::SeekellEdit);
     }
 
     #[gpui::test]
@@ -2494,7 +2650,7 @@ mod test {
     #[gpui::test]
     async fn test_soft_selection_typing_deselects(cx: &mut gpui::TestAppContext) {
         let mut cx = seekell_context(cx).await;
-        // Word selections collapse to their end, whichever way they were made.
+        // Selections collapse to the cursor: typing goes where the cursor is.
         cx.set_state("ˇfoo bar", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-w x");
         cx.assert_state("fooxˇ bar", Mode::SeekellEdit);
@@ -2503,9 +2659,8 @@ mod test {
         cx.simulate_keystrokes("ctrl-b");
         cx.assert_state("foo «ˇbar»", Mode::SeekellEdit);
         cx.simulate_keystrokes("x");
-        cx.assert_state("foo barxˇ", Mode::SeekellEdit);
+        cx.assert_state("foo xˇbar", Mode::SeekellEdit);
 
-        // Line-edge selections leave the cursor where it is.
         cx.set_state("foo bˇar", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-a x");
         cx.assert_state("xˇfoo bar", Mode::SeekellEdit);
@@ -2574,8 +2729,9 @@ mod test {
         cx.set_state("ˇfoo\nbar", Mode::SeekellEdit);
         cx.simulate_keystrokes("ctrl-w ctrl-c");
         cx.assert_state("«fooˇ»\n«barˇ»", Mode::SeekellEdit);
-        cx.simulate_keystrokes("x");
-        cx.assert_state("fooxˇ\nbarxˇ", Mode::SeekellEdit);
+        // META mode acts on every selection; ctrl-l types after each of them.
+        cx.simulate_keystrokes("ctrl-r t u ctrl-l x");
+        cx.assert_state("FOOxˇ\nBARxˇ", Mode::SeekellEdit);
     }
 
     #[gpui::test]

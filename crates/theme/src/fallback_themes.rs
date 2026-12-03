@@ -280,9 +280,7 @@ pub(crate) fn zed_default_dark() -> Theme {
                 vim_helix_select_foreground: SystemColors::default().transparent,
                 vim_seekell_jump_label_foreground: red,
                 vim_seekell_edit_background: SystemColors::default().transparent,
-                vim_seekell_sub_mode_background: SystemColors::default().transparent,
                 vim_seekell_edit_foreground: SystemColors::default().transparent,
-                vim_seekell_sub_mode_foreground: SystemColors::default().transparent,
             },
             status: StatusColors {
                 conflict: yellow,

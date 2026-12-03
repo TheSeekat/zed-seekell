@@ -712,12 +712,7 @@ impl Vim {
                 }
                 Mode::HelixNormal | Mode::HelixSelect => {}
                 // Seekell does not use vim motions.
-                Mode::SeekellEdit
-                | Mode::SeekellReview
-                | Mode::SeekellGoto
-                | Mode::SeekellWindow
-                | Mode::SeekellCommand
-                | Mode::SeekellTransform => {}
+                Mode::SeekellEdit | Mode::SeekellMeta => {}
             }
         }
 
@@ -754,12 +749,7 @@ impl Vim {
             Mode::HelixNormal => self.helix_normal_motion(motion, count, window, cx),
             Mode::HelixSelect => self.helix_select_motion(motion, count, window, cx),
             // Seekell does not use vim motions.
-            Mode::SeekellEdit
-            | Mode::SeekellReview
-            | Mode::SeekellGoto
-            | Mode::SeekellWindow
-            | Mode::SeekellCommand
-            | Mode::SeekellTransform => {}
+            Mode::SeekellEdit | Mode::SeekellMeta => {}
         }
         self.clear_operator(window, cx);
         if let Some(operator) = waiting_operator {

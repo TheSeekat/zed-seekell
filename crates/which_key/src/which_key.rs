@@ -9,8 +9,8 @@ use gpui::{
     Action, App, AppContext as _, DismissEvent, KeybindingKeystroke, Keystroke,
     PlatformKeyboardMapper, SharedString, Window,
 };
-use settings::KeybindSource;
 pub use pending_keystrokes_indicator::PendingKeystrokesIndicator;
+use settings::KeybindSource;
 use settings::Settings;
 use std::{sync::LazyLock, time::Duration};
 use util::ResultExt;
@@ -66,26 +66,23 @@ pub(crate) fn bindings_for_which_key(
     })
 }
 
-/// The focused seekell sub-mode, as a header label ("goto mode"), if there is one.
+/// The focused seekell menu, as a header label ("goto menu"), if there is one.
 ///
-/// Seekell (the `seekell_mode` setting) has sub-modes entered with a prefix key, where the
-/// next key runs a command. Nothing is pending then, so the chord popup doesn't show. The
-/// focused editor's key context has the `seekell_sub_mode` flag and names the mode in
-/// `vim_mode` (for example `seekell_goto`).
-pub(crate) fn seekell_sub_mode_label(window: &Window) -> Option<SharedString> {
+/// Seekell (the `seekell_mode` setting) has menus opened with a prefix key, where the next
+/// keys run commands. Nothing is pending then, so the chord popup doesn't show. The focused
+/// editor's key context names the open menu in `seekell_menu` (for example `goto`).
+pub(crate) fn seekell_menu_label(window: &Window) -> Option<SharedString> {
     let context_stack = window.context_stack();
-    let context = context_stack
+    let menu = context_stack
         .iter()
         .rev()
-        .find(|context| context.contains("seekell_sub_mode"))?;
-    let mode = context.get("vim_mode")?;
-    let name = mode.strip_prefix("seekell_").unwrap_or(mode);
-    Some(format!("{name} mode").into())
+        .find_map(|context| context.get("seekell_menu"))?;
+    Some(format!("{menu} menu").into())
 }
 
-/// The keys that run a command in the focused seekell sub-mode: seekell's own bindings and the
-/// user's. Seekell swallows every other key in a sub-mode, so Zed's defaults are left out.
-pub(crate) fn bindings_for_seekell_sub_mode(window: &Window) -> Vec<PendingBinding> {
+/// The keys that run a command in the focused seekell menu: seekell's own bindings and the
+/// user's. Seekell swallows every other key in a menu, so Zed's defaults are left out.
+pub(crate) fn bindings_for_seekell_menu(window: &Window) -> Vec<PendingBinding> {
     collect_bindings_for_pending_input(window, &[], |binding| {
         binding.meta().is_some_and(|meta| {
             matches!(
@@ -96,17 +93,17 @@ pub(crate) fn bindings_for_seekell_sub_mode(window: &Window) -> Vec<PendingBindi
     })
 }
 
-/// Opens the which-key popup once a seekell sub-mode has been active for `delay_ms`, and closes
-/// it when the sub-mode ends. Runs once the frame after each keystroke has been drawn, when
+/// Opens the which-key popup once a seekell menu has been active for `delay_ms`, and closes
+/// it when the menu ends. Runs once the frame after each keystroke has been drawn, when
 /// the focused key context shows the new mode.
-fn update_seekell_sub_mode_popup(window: &mut Window, cx: &mut App) {
+fn update_seekell_menu_popup(window: &mut Window, cx: &mut App) {
     let Some(multi_workspace) = window.root::<MultiWorkspace>().flatten() else {
         return;
     };
-    let in_sub_mode = seekell_sub_mode_label(window).is_some();
+    let in_menu = seekell_menu_label(window).is_some();
     let has_pending_input = window.pending_input_keystrokes().is_some();
     multi_workspace.update(cx, |multi_workspace, cx| {
-        if !in_sub_mode {
+        if !in_menu {
             // A popup for a pending chord is closed by the pending input observer instead.
             if !has_pending_input && multi_workspace.pending_bindings_popup().is_some() {
                 multi_workspace.set_pending_bindings_popup(None, cx);
@@ -125,7 +122,7 @@ fn update_seekell_sub_mode_popup(window: &mut Window, cx: &mut App) {
                 .await;
             multi_workspace
                 .update_in(cx, |multi_workspace, window, cx| {
-                    let Some(mode_label) = seekell_sub_mode_label(window) else {
+                    let Some(menu_label) = seekell_menu_label(window) else {
                         return;
                     };
                     if multi_workspace.pending_bindings_popup().is_some() {
@@ -133,7 +130,7 @@ fn update_seekell_sub_mode_popup(window: &mut Window, cx: &mut App) {
                     }
                     let workspace = multi_workspace.workspace().downgrade();
                     let popup = cx.new(|cx| {
-                        WhichKeyModal::new_for_seekell_sub_mode(workspace, mode_label, window, cx)
+                        WhichKeyModal::new_for_seekell_menu(workspace, menu_label, window, cx)
                     });
                     cx.subscribe(&popup, |multi_workspace, _, _: &DismissEvent, cx| {
                         multi_workspace.set_pending_bindings_popup(None, cx);
@@ -187,7 +184,7 @@ pub fn init(cx: &mut App) {
     cx.intercept_keystrokes(|_, window, _| {
         // Next-frame callbacks run before that frame is drawn, so wait one more frame: by
         // then the frame drawn after the keystroke has the focused element's new key context.
-        window.on_next_frame(|window, _| window.on_next_frame(update_seekell_sub_mode_popup));
+        window.on_next_frame(|window, _| window.on_next_frame(update_seekell_menu_popup));
     })
     .detach();
 
@@ -198,8 +195,8 @@ pub fn init(cx: &mut App) {
         let mut timer = None;
         cx.observe_pending_input(window, move |multi_workspace, window, cx| {
             if window.pending_input_keystrokes().is_none() {
-                // A seekell sub-mode popup stays until the sub-mode ends.
-                if seekell_sub_mode_label(window).is_none() {
+                // A seekell menu popup stays until the menu ends.
+                if seekell_menu_label(window).is_none() {
                     multi_workspace.set_pending_bindings_popup(None, cx);
                 }
                 timer.take();
@@ -496,42 +493,41 @@ mod tests {
 
     actions!(
         which_key_test,
-        [EnterTestSubMode, TestSubModeCommand, TestDefaultCommand]
+        [OpenTestMenu, TestMenuCommand, TestDefaultCommand]
     );
 
-    /// Stands in for a seekell editor: `ctrl-g` enters a sub-mode, `s` runs its command.
-    struct TestSubModeView {
+    /// Stands in for a seekell editor: `ctrl-g` opens a menu, `s` runs its command.
+    struct TestMenuView {
         focus_handle: FocusHandle,
-        in_sub_mode: bool,
+        in_menu: bool,
     }
 
-    impl EventEmitter<DismissEvent> for TestSubModeView {}
+    impl EventEmitter<DismissEvent> for TestMenuView {}
 
-    impl Focusable for TestSubModeView {
+    impl Focusable for TestMenuView {
         fn focus_handle(&self, _cx: &App) -> FocusHandle {
             self.focus_handle.clone()
         }
     }
 
-    impl ModalView for TestSubModeView {}
+    impl ModalView for TestMenuView {}
 
-    impl Render for TestSubModeView {
+    impl Render for TestMenuView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let mut key_context = gpui::KeyContext::default();
-            key_context.add("TestSubModeView");
-            if self.in_sub_mode {
-                key_context.add("seekell_sub_mode");
-                key_context.set("vim_mode", "seekell_goto");
+            key_context.add("TestMenuView");
+            if self.in_menu {
+                key_context.set("seekell_menu", "goto");
             }
             div()
                 .key_context(key_context)
                 .track_focus(&self.focus_handle)
-                .on_action(cx.listener(|this, _: &EnterTestSubMode, _, cx| {
-                    this.in_sub_mode = true;
+                .on_action(cx.listener(|this, _: &OpenTestMenu, _, cx| {
+                    this.in_menu = true;
                     cx.notify();
                 }))
-                .on_action(cx.listener(|this, _: &TestSubModeCommand, _, cx| {
-                    this.in_sub_mode = false;
+                .on_action(cx.listener(|this, _: &TestMenuCommand, _, cx| {
+                    this.in_menu = false;
                     cx.notify();
                 }))
         }
@@ -547,30 +543,29 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_which_key_shows_for_seekell_sub_mode(cx: &mut TestAppContext) {
+    async fn test_which_key_shows_for_seekell_menu(cx: &mut TestAppContext) {
         let (multi_workspace, cx) = init_workspace_test(cx).await;
         cx.update(|_, cx| {
             let vim = KeybindSource::Vim.meta();
             cx.bind_keys([
                 KeyBinding::new(
                     "ctrl-g",
-                    EnterTestSubMode,
-                    Some("TestSubModeView && !seekell_sub_mode"),
+                    OpenTestMenu,
+                    Some("TestMenuView && !seekell_menu"),
                 )
                 .with_meta(vim),
-                KeyBinding::new("s", TestSubModeCommand, Some("vim_mode == seekell_goto"))
-                    .with_meta(vim),
-                // A Zed default binding: seekell swallows it in a sub-mode, so it isn't listed.
-                KeyBinding::new("x", TestDefaultCommand, Some("vim_mode == seekell_goto"))
+                KeyBinding::new("s", TestMenuCommand, Some("seekell_menu == goto")).with_meta(vim),
+                // A Zed default binding: seekell swallows it in a menu, so it isn't listed.
+                KeyBinding::new("x", TestDefaultCommand, Some("seekell_menu == goto"))
                     .with_meta(KeybindSource::Default.meta()),
             ]);
         });
         let workspace =
             multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         workspace.update_in(cx, |workspace, window, cx| {
-            workspace.toggle_modal(window, cx, |_, cx| TestSubModeView {
+            workspace.toggle_modal(window, cx, |_, cx| TestMenuView {
                 focus_handle: cx.focus_handle(),
-                in_sub_mode: false,
+                in_menu: false,
             });
         });
         cx.run_until_parked();
@@ -578,17 +573,17 @@ mod tests {
         cx.simulate_keystrokes("ctrl-g");
         simulate_frames(cx);
         cx.update(|window, _| {
-            assert_eq!(seekell_sub_mode_label(window), Some("goto mode".into()));
+            assert_eq!(seekell_menu_label(window), Some("goto menu".into()));
         });
         multi_workspace.read_with(cx, |multi_workspace, _| {
             assert!(multi_workspace.pending_bindings_popup().is_some());
         });
         cx.update(|window, _| {
-            let names = bindings_for_seekell_sub_mode(window)
+            let names = bindings_for_seekell_menu(window)
                 .into_iter()
                 .map(|binding| binding.action_name.to_string())
                 .collect::<Vec<_>>();
-            assert_eq!(names, ["which key test: test sub mode command"]);
+            assert_eq!(names, ["which key test: test menu command"]);
         });
 
         cx.simulate_keystrokes("s");

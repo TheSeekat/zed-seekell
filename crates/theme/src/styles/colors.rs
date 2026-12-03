@@ -203,12 +203,8 @@ pub struct ThemeColors {
     pub vim_seekell_jump_label_foreground: Hsla,
     /// Background color for Seekell edit mode indicator.
     pub vim_seekell_edit_background: Hsla,
-    /// Background color for Seekell sub-mode indicator.
-    pub vim_seekell_sub_mode_background: Hsla,
     /// Foreground color for Seekell edit mode indicator.
     pub vim_seekell_edit_foreground: Hsla,
-    /// Foreground color for Seekell sub-mode indicator.
-    pub vim_seekell_sub_mode_foreground: Hsla,
 
     // ===
     // Editor
